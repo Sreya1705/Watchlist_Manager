@@ -2,6 +2,16 @@ import { useEffect, useState } from 'react';
 
 const API_URL = 'https://watchlist-manager-st6l.onrender.com';
 
+const PLATFORMS = [
+  'Netflix',
+  'Prime Video',
+  'Disney+ Hotstar',
+  'JioCinema',
+  'Apple TV',
+  'SonyLIV',
+  'Theaters / Other',
+];
+
 const TYPE_BADGES = {
   Movie: 'bg-[#faebee] text-[#541628] border-[#e4b5bf]',
   Show: 'bg-[#f3edf9] text-[#4d2269] border-[#d6c4e8]',
@@ -23,13 +33,17 @@ const STATUS_CONFIG = {
   },
 };
 
-const MOOD_PRESETS = [
-  '🍿 Action Popcorn',
-  '🧠 Mind Bender Thriller',
-  '😂 Comfort Comedy',
-  '🌧️ Slow-Burn Drama',
-  '⚡ Supernatural Anime',
-];
+// Helper: Parse [Platform: X] from review string
+function parsePlatformAndNotes(reviewStr) {
+  if (!reviewStr) return { platform: 'Netflix', notes: '' };
+  const match = reviewStr.match(/\[Platform:\s*([^\]]+)\]/);
+  if (match) {
+    const platform = match[1].trim();
+    const notes = reviewStr.replace(/\[Platform:\s*[^\]]+\]\s*/, '').trim();
+    return { platform, notes };
+  }
+  return { platform: 'Netflix', notes: reviewStr };
+}
 
 export default function App() {
   // Authentication State
@@ -46,20 +60,23 @@ export default function App() {
   // Page Navigation: 'library' | 'add' | 'dropped' | 'ai'
   const [activePage, setActivePage] = useState('library');
 
-  // App Data
+  // App Data & Media Cache (Posters + Runtimes)
   const [items, setItems] = useState([]);
+  const [mediaCache, setMediaCache] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Library Filters
+  // Filters
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
+  const [filterPlatform, setFilterPlatform] = useState('All');
 
   // Add Form State
   const [title, setTitle] = useState('');
   const [type, setType] = useState('Movie');
   const [genre, setGenre] = useState('Sci-Fi');
+  const [platform, setPlatform] = useState('Netflix');
   const [status, setStatus] = useState('Planning to Watch');
   const [rating, setRating] = useState('');
   const [review, setReview] = useState('');
@@ -70,10 +87,46 @@ export default function App() {
   const [editing, setEditing] = useState(null);
 
   // AI Suite State
-  const [aiTool, setAiTool] = useState('mood');
+  const [aiTool, setAiTool] = useState('time'); // 'time' | 'platform' | 'mood' | 'roast'
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiResult, setAiResult] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+
+  // Auto-fetch poster artwork & duration from open registry
+  const enrichMedia = async (titleText, itemType) => {
+    if (mediaCache[titleText]) return;
+    try {
+      const entity = itemType === 'Movie' ? 'movie' : 'tvSeason';
+      let res = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(titleText)}&entity=${entity}&limit=1`
+      );
+      let data = await res.json();
+
+      if (!data.results || data.results.length === 0) {
+        res = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(titleText)}&limit=1`
+        );
+        data = await res.json();
+      }
+
+      if (data.results && data.results.length > 0) {
+        const item = data.results[0];
+        const poster = item.artworkUrl100
+          ? item.artworkUrl100.replace('100x100bb', '600x600bb')
+          : null;
+        const runtimeMin = item.trackTimeMillis
+          ? Math.round(item.trackTimeMillis / 60000)
+          : null;
+
+        setMediaCache((prev) => ({
+          ...prev,
+          [titleText]: { poster, runtimeMin },
+        }));
+      }
+    } catch {
+      // Fallback gracefully to placeholder
+    }
+  };
 
   const fetchWatchlist = async () => {
     setLoading(true);
@@ -83,6 +136,9 @@ export default function App() {
       if (!res.ok) throw new Error('Failed to load');
       const data = await res.json();
       setItems(data);
+
+      // Kick off background poster & runtime discovery
+      data.forEach((item) => enrichMedia(item.title, item.type));
     } catch {
       setError('Backend service is waking up (~30s). Click retry shortly.');
     } finally {
@@ -96,7 +152,7 @@ export default function App() {
     }
   }, [currentUser]);
 
-  // Auth Submit
+  // Auth Handling
   const handleAuthSubmit = (e) => {
     e.preventDefault();
     setAuthError('');
@@ -124,25 +180,30 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  // Add Title
+  // Add Title with Serialized Platform Tag
   const handleAddSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSubmitting(true);
     setAddSuccess(false);
+
+    const serializedReview = `[Platform: ${platform}] ${review.trim()}`;
+
     try {
       await fetch(`${API_URL}/watchlist`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title,
+          title: title.trim(),
           type,
           genre,
           status,
           rating: rating ? Number(rating) : null,
-          review,
+          review: serializedReview,
         }),
       });
+
+      enrichMedia(title.trim(), type);
       setTitle('');
       setGenre('Sci-Fi');
       setStatus('Planning to Watch');
@@ -159,13 +220,15 @@ export default function App() {
   // Update
   const handleUpdate = async (e) => {
     e.preventDefault();
+    const updatedReview = `[Platform: ${editing.selectedPlatform || 'Netflix'}] ${editing.customNotes || ''}`;
+
     await fetch(`${API_URL}/watchlist/${editing.watchlist_id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         status: editing.status,
         rating: editing.rating ? Number(editing.rating) : null,
-        review: editing.review,
+        review: updatedReview,
       }),
     });
     setEditing(null);
@@ -192,17 +255,33 @@ export default function App() {
     fetchWatchlist();
   };
 
-  // AI Feature Handler
+  // AI Feature Handler (Runtime, Platform & Mood Aware)
   const handleRunAi = async (customPrompt) => {
     const input = customPrompt || aiPrompt;
     setAiLoading(true);
     setAiResult('');
 
-    let promptPayload = input;
-    if (aiTool === 'marathon') {
-      promptPayload = `Curate a Double-Feature Movie Marathon from my unwatched list. Pair two complementary titles together around the theme: "${input || 'Unforgettable Night'}". Explain why they pair perfectly.`;
+    // Compile active queue summary with runtimes and platforms
+    const queueSummary = items
+      .filter((i) => i.status === 'Planning to Watch')
+      .map((i) => {
+        const { platform: plat } = parsePlatformAndNotes(i.review);
+        const meta = mediaCache[i.title];
+        const dur = meta && meta.runtimeMin ? `${meta.runtimeMin} mins` : 'Standard length';
+        return `• "${i.title}" (${i.type}, ${i.genre}, Streams on: ${plat}, Runtime: ~${dur})`;
+      })
+      .join('\n');
+
+    let promptPayload = '';
+
+    if (aiTool === 'time') {
+      promptPayload = `Context of my unwatched watchlist:\n${queueSummary}\n\nTask: I only have ${input || '90 minutes'} to watch something tonight. Look at the runtimes above and recommend the best single title or episodic watch that strictly fits my available time window without running too long. Give the exact runtime and tell me why it fits.`;
+    } else if (aiTool === 'platform') {
+      promptPayload = `Context of my unwatched watchlist:\n${queueSummary}\n\nTask: I am looking for something streaming on "${input || 'Netflix'}". Pick the highest priority title from my queue available on that service and provide a compelling 2-sentence reason to start it right now.`;
+    } else if (aiTool === 'mood') {
+      promptPayload = `Context of my unwatched watchlist:\n${queueSummary}\n\nTask: Recommend a title matching this exact mood: "${input || 'atmospheric and thrilling'}". Include where it streams and why the visual tone fits.`;
     } else if (aiTool === 'roast') {
-      promptPayload = 'Act as an honest movie critic. Roast my unwatched watchlist with playful wit, name the exact title I have been procrastinating watching the most, and give me a compelling reason why I must watch it right now.';
+      promptPayload = `Context of my unwatched watchlist:\n${queueSummary}\n\nTask: Act as a sharp, witty cinema critic. Roast the procrastination in my queue, highlight the exact title I have delayed watching despite its high caliber, and order me to stream it tonight with its runtime.`;
     }
 
     try {
@@ -220,18 +299,24 @@ export default function App() {
     }
   };
 
+  // Format minutes to "1h 45m"
+  const formatDuration = (mins) => {
+    if (!mins) return null;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  };
+
   // ==========================================
-  // VIEW: AUTH SCREEN (LIGHT ONION PINK + DARK PLUM)
+  // VIEW: AUTH SCREEN (ONION PINK + DARK PLUM)
   // ==========================================
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-[#f8eaee] via-[#fcf5f7] to-[#ffffff] text-[#2d0f19] flex items-center justify-center p-4 sm:p-8 relative overflow-hidden font-sans">
-        {/* Soft Onion Pink Glows */}
         <div className="absolute -top-32 left-1/4 w-[550px] h-[400px] bg-[#e8bcc7]/30 rounded-full blur-[140px] pointer-events-none" />
         <div className="absolute -bottom-32 right-1/4 w-[550px] h-[400px] bg-[#dfa8b6]/35 rounded-full blur-[140px] pointer-events-none" />
 
         <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
-          {/* Left Column: Visual Showcase */}
           <div className="lg:col-span-7 space-y-6">
             <div className="flex items-center gap-3">
               <div className="w-12 h-12 rounded-2xl bg-[#360e1c] p-[2px] shadow-lg shadow-[#360e1c]/15">
@@ -252,39 +337,29 @@ export default function App() {
                 </span>
               </h1>
               <p className="text-base sm:text-lg text-[#613645] font-normal leading-relaxed max-w-xl">
-                Turn endless browsing into your ultimate curated cinema vault. Organize films, track binge queues, and discover your next favorite frame.
+                Your visual cinema catalog with auto-fetched posters, exact runtimes, streaming platform tags, and AI-powered recommendations.
               </p>
             </div>
 
-            {/* Feature Bullets with dark plum detailing */}
             <div className="space-y-3.5 pt-2">
               <div className="flex items-start gap-3.5 bg-white/90 border border-[#e8c6ce] p-4 rounded-2xl shadow-xs">
-                <span className="text-2xl">🍿</span>
+                <span className="text-2xl">⏱️</span>
                 <div>
-                  <h4 className="text-sm font-bold text-[#230913]">Zero Decision Fatigue</h4>
-                  <p className="text-xs text-[#6e4453] mt-0.5">Instant mood-based picks, double-feature marathons, and AI backlog analysis.</p>
+                  <h4 className="text-sm font-bold text-[#230913]">Time-Aware AI Planning</h4>
+                  <p className="text-xs text-[#6e4453] mt-0.5">Tell the studio how many minutes you have; AI matches the perfect runtime.</p>
                 </div>
               </div>
 
               <div className="flex items-start gap-3.5 bg-white/90 border border-[#e8c6ce] p-4 rounded-2xl shadow-xs">
-                <span className="text-2xl">🎬</span>
+                <span className="text-2xl">📺</span>
                 <div>
-                  <h4 className="text-sm font-bold text-[#230913]">All-in-One Catalog</h4>
-                  <p className="text-xs text-[#6e4453] mt-0.5">Dedicated shelves for Movies, TV Shows, and Anime with custom scores and personal notes.</p>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-3.5 bg-white/90 border border-[#e8c6ce] p-4 rounded-2xl shadow-xs">
-                <span className="text-2xl">📊</span>
-                <div>
-                  <h4 className="text-sm font-bold text-[#230913]">Dedicated Dropped Archive</h4>
-                  <p className="text-xs text-[#6e4453] mt-0.5">Keep unfinished titles archived separately with one-click restoration anytime.</p>
+                  <h4 className="text-sm font-bold text-[#230913]">Platform Filters & Visual Posters</h4>
+                  <p className="text-xs text-[#6e4453] mt-0.5">Filter by Netflix, Prime, Hotstar, and JioCinema with high-res auto-loaded artwork.</p>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Column: Auth Card */}
           <div className="lg:col-span-5 bg-white/95 border border-[#e2b7c2] rounded-3xl p-8 backdrop-blur-xl shadow-xl shadow-[#360e1c]/10">
             <div className="flex bg-[#fbf0f3] p-1 rounded-xl border border-[#eed0d7] mb-6">
               <button
@@ -327,7 +402,7 @@ export default function App() {
                     placeholder="e.g., Alex Johnson"
                     value={authName}
                     onChange={(e) => setAuthName(e.target.value)}
-                    className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] placeholder-[#9c7582] focus:outline-none focus:border-[#360e1c] transition"
+                    className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] focus:outline-none focus:border-[#360e1c]"
                   />
                 </div>
               )}
@@ -340,7 +415,7 @@ export default function App() {
                   placeholder="name@example.com"
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
-                  className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] placeholder-[#9c7582] focus:outline-none focus:border-[#360e1c] transition"
+                  className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] focus:outline-none focus:border-[#360e1c]"
                 />
               </div>
 
@@ -352,7 +427,7 @@ export default function App() {
                   placeholder="••••••••"
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
-                  className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] placeholder-[#9c7582] focus:outline-none focus:border-[#360e1c] transition"
+                  className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] focus:outline-none focus:border-[#360e1c]"
                 />
               </div>
 
@@ -363,17 +438,13 @@ export default function App() {
                 {authMode === 'login' ? 'Sign In to Studio' : 'Create Account & Enter'}
               </button>
             </form>
-
-            <p className="text-center text-[11px] text-[#875d6b] mt-6 font-medium">
-              Connected to Live Supabase DB & Render API
-            </p>
           </div>
         </div>
       </div>
     );
   }
 
-  // Active / Dropped separation
+  // Active / Dropped Lists
   const activeItems = items.filter((i) => i.status !== 'Dropped');
   const droppedItems = items.filter((i) => i.status === 'Dropped');
 
@@ -387,24 +458,25 @@ export default function App() {
 
   // Filtered Library
   const filteredActive = activeItems.filter((item) => {
+    const { platform: itemPlatform } = parsePlatformAndNotes(item.review);
     const matchSearch =
       item.title.toLowerCase().includes(search.toLowerCase()) ||
       item.genre.toLowerCase().includes(search.toLowerCase());
     const matchType = filterType === 'All' || item.type === filterType;
     const matchStatus = filterStatus === 'All' || item.status === filterStatus;
-    return matchSearch && matchType && matchStatus;
+    const matchPlatform = filterPlatform === 'All' || itemPlatform === filterPlatform;
+    return matchSearch && matchType && matchStatus && matchPlatform;
   });
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#f8eaee] via-[#fcf5f7] to-[#ffffff] text-[#2d0f19] selection:bg-[#ebd0d7] selection:text-[#360e1c] font-sans relative overflow-x-hidden">
-      {/* Background Soft Onion Glows */}
+      {/* Background Ambient Glows */}
       <div className="fixed inset-0 pointer-events-none">
         <div className="absolute -top-40 left-1/4 w-[650px] h-[450px] bg-[#e8bcc7]/25 rounded-full blur-[150px]" />
         <div className="absolute top-96 right-10 w-[550px] h-[400px] bg-[#dfa8b6]/25 rounded-full blur-[160px]" />
-        <div className="absolute bottom-20 left-10 w-[550px] h-[350px] bg-[#f2d0d8]/30 rounded-full blur-[160px]" />
       </div>
 
-      {/* Top Header & Page Navigation with Dark Tone Detailing */}
+      {/* Header */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-white/85 border-b border-[#e6bcc6] shadow-xs">
         <div className="max-w-6xl mx-auto px-5 h-20 flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -419,11 +491,10 @@ export default function App() {
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#230913]">
                 Watchlist Studio
               </h1>
-              <p className="text-xs text-[#704655] font-medium">Personal Cinema & Anime Collection</p>
+              <p className="text-xs text-[#704655] font-medium">Visual Cinema, TV & Anime Tracker</p>
             </div>
           </div>
 
-          {/* User Badge & Sign Out */}
           <div className="flex items-center gap-2 bg-[#fbf0f3] border border-[#e5b7c2] px-3 py-1.5 rounded-xl">
             <div className="w-7 h-7 rounded-lg bg-[#360e1c] text-[#faeaee] font-bold text-xs flex items-center justify-center shadow-xs">
               {currentUser.avatar}
@@ -441,7 +512,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Primary Navigation Tabs */}
+        {/* Navigation Tabs */}
         <div className="max-w-6xl mx-auto px-5 flex gap-2 border-t border-[#f0cbd3] py-2.5 overflow-x-auto">
           <button
             onClick={() => setActivePage('library')}
@@ -451,7 +522,7 @@ export default function App() {
                 : 'text-[#6e4453] hover:text-[#230913] hover:bg-[#faeaee]'
             }`}
           >
-            🎬 Watchlist ({activeItems.length})
+            🎬 Visual Watchlist ({activeItems.length})
           </button>
 
           <button
@@ -462,7 +533,7 @@ export default function App() {
                 : 'text-[#6e4453] hover:text-[#230913] hover:bg-[#faeaee]'
             }`}
           >
-            ➕ Add Title
+            ➕ Add Title & Platform
           </button>
 
           <button
@@ -473,7 +544,7 @@ export default function App() {
                 : 'text-[#6e4453] hover:text-[#230913] hover:bg-[#faeaee]'
             }`}
           >
-            🚫 Dropped List ({droppedItems.length})
+            🚫 Dropped ({droppedItems.length})
           </button>
 
           <button
@@ -484,28 +555,30 @@ export default function App() {
                 : 'text-[#6e4453] hover:text-[#230913] hover:bg-[#faeaee]'
             }`}
           >
-            ✨ CineAI Studio (3 Tools)
+            ✨ CineAI Suite (Time & Stream Aware)
           </button>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-5 py-8 space-y-7 relative z-10">
-        {/* Error Notification */}
         {error && (
           <div className="p-4 rounded-xl bg-[#faeaee] border border-[#e5aebc] flex items-center justify-between shadow-xs">
             <span className="text-sm text-[#821935] font-medium">{error}</span>
-            <button onClick={fetchWatchlist} className="bg-[#360e1c] hover:bg-[#481427] text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer transition">
+            <button
+              onClick={fetchWatchlist}
+              className="bg-[#360e1c] hover:bg-[#481427] text-white text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer transition"
+            >
               Retry Connection
             </button>
           </div>
         )}
 
         {/* ==========================================
-            PAGE 1: MAIN WATCHLIST LIBRARY
+            PAGE 1: VISUAL POSTER WATCHLIST
         ========================================== */}
         {activePage === 'library' && (
           <div className="space-y-7">
-            {/* Analytics Cards with dark plum borders & headings */}
+            {/* Analytics */}
             <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="bg-white/95 border border-[#e8c6ce] p-4 rounded-2xl shadow-xs">
                 <span className="text-xs font-bold text-[#704655] uppercase tracking-wider">Active Queue</span>
@@ -516,10 +589,10 @@ export default function App() {
               </div>
 
               <div className="bg-white/95 border border-[#e8c6ce] p-4 rounded-2xl shadow-xs">
-                <span className="text-xs font-bold text-[#1e582a] uppercase tracking-wider">Watched</span>
+                <span className="text-xs font-bold text-[#1e582a] uppercase tracking-wider">Completed</span>
                 <div className="flex items-baseline justify-between mt-2">
                   <span className="text-3xl font-extrabold text-[#1e582a] tracking-tight">{watchedCount}</span>
-                  <span className="text-xs text-[#704655] font-medium">Completed</span>
+                  <span className="text-xs text-[#704655] font-medium">Finished</span>
                 </div>
               </div>
 
@@ -540,7 +613,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* Filter & Search Bar */}
+            {/* Filters including Streaming Platform */}
             <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/95 border border-[#e8c6ce] p-3 rounded-2xl shadow-xs">
               <div className="flex flex-wrap gap-1 bg-[#fbf0f3] p-1 rounded-xl border border-[#eed0d7]">
                 {['All', 'Planning to Watch', 'Watched'].map((tab) => (
@@ -558,25 +631,31 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="flex gap-2.5">
-                <div className="relative flex-1 md:w-64">
-                  <input
-                    placeholder="Search title, genre..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl pl-9 pr-3 py-2 text-xs text-[#230913] placeholder-[#9c7582] focus:outline-none focus:border-[#360e1c]"
-                  />
-                  <svg className="w-4 h-4 text-[#9c7582] absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-4.35-4.35M17 11A6 11 0 115 11a6 11 0 0112 0z" />
-                  </svg>
-                </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  placeholder="Search title, genre..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-3 py-1.5 text-xs text-[#230913] placeholder-[#9c7582] focus:outline-none focus:border-[#360e1c] w-40 sm:w-48"
+                />
+
+                <select
+                  value={filterPlatform}
+                  onChange={(e) => setFilterPlatform(e.target.value)}
+                  className="bg-[#fdf8fa] border border-[#e4b5bf] text-[#4a1827] rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#360e1c] font-medium"
+                >
+                  <option value="All">All Apps</option>
+                  {PLATFORMS.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
 
                 <select
                   value={filterType}
                   onChange={(e) => setFilterType(e.target.value)}
-                  className="bg-[#fdf8fa] border border-[#e4b5bf] text-[#4a1827] rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-[#360e1c] font-medium"
+                  className="bg-[#fdf8fa] border border-[#e4b5bf] text-[#4a1827] rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#360e1c] font-medium"
                 >
-                  <option value="All">All Formats</option>
+                  <option value="All">All Types</option>
                   <option value="Movie">Movie</option>
                   <option value="Show">Show</option>
                   <option value="Anime">Anime</option>
@@ -584,18 +663,18 @@ export default function App() {
               </div>
             </section>
 
-            {/* Watchlist Cards Grid */}
+            {/* Poster Cards Grid */}
             {loading ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {[1, 2, 3].map((i) => (
-                  <div key={i} className="h-52 rounded-2xl bg-white/70 border border-[#e8c6ce] animate-pulse p-5" />
+                  <div key={i} className="h-56 rounded-2xl bg-white/70 border border-[#e8c6ce] animate-pulse p-5" />
                 ))}
               </div>
             ) : filteredActive.length === 0 ? (
               <div className="text-center py-20 border border-dashed border-[#e4b5bf] rounded-3xl bg-white/60">
                 <h3 className="text-base font-bold text-[#230913]">No active titles found</h3>
                 <p className="text-xs text-[#704655] mt-1 max-w-sm mx-auto">
-                  Click the Add Title tab above to start populating your cinema collection.
+                  Click Add Title above to save your first movie or show with streaming details.
                 </p>
                 <button
                   onClick={() => setActivePage('add')}
@@ -609,55 +688,104 @@ export default function App() {
                 {filteredActive.map((item) => {
                   const statusCfg = STATUS_CONFIG[item.status] || STATUS_CONFIG['Planning to Watch'];
                   const typeBadge = TYPE_BADGES[item.type] || TYPE_BADGES['Movie'];
+                  const { platform: itemPlatform, notes: itemNotes } = parsePlatformAndNotes(item.review);
+                  const meta = mediaCache[item.title];
+                  const runtimeFormatted = meta ? formatDuration(meta.runtimeMin) : null;
 
                   return (
                     <article
                       key={item.watchlist_id}
-                      className="group relative bg-white border border-[#e8c6ce] hover:border-[#360e1c] rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:shadow-[#360e1c]/8"
+                      className="group relative bg-white border border-[#e8c6ce] hover:border-[#360e1c] rounded-2xl p-4 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-lg hover:shadow-[#360e1c]/8"
                     >
                       <div>
-                        <div className="flex items-center justify-between mb-3">
-                          <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border uppercase tracking-wider ${typeBadge}`}>
-                            {item.type}
-                          </span>
-                          {item.rating ? (
-                            <div className="flex items-center gap-1 bg-[#faebef] border border-[#e8bcc7] px-2 py-0.5 rounded-lg text-[#5c152a] font-extrabold text-xs">
-                              <span>★</span>
-                              <span>{item.rating}/10</span>
+                        {/* Top Flex Layout: Poster on left, details on right */}
+                        <div className="flex gap-3.5 items-start">
+                          {/* Poster Artwork or Fallback Film Reel */}
+                          <div className="w-20 h-28 shrink-0 rounded-xl overflow-hidden bg-[#faeaee] border border-[#e8bcc7] flex items-center justify-center shadow-xs relative">
+                            {meta && meta.poster ? (
+                              <img
+                                src={meta.poster}
+                                alt={item.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="text-center p-2">
+                                <span className="text-2xl block">🎬</span>
+                                <span className="text-[10px] font-bold text-[#704655] line-clamp-1 mt-1">
+                                  {item.title}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Title & Badges */}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border uppercase tracking-wider ${typeBadge}`}>
+                                {item.type}
+                              </span>
+                              {item.rating ? (
+                                <span className="text-[11px] font-extrabold text-[#5c152a] bg-[#faebef] border border-[#e8bcc7] px-2 py-0.5 rounded-md">
+                                  ★ {item.rating}/10
+                                </span>
+                              ) : null}
                             </div>
-                          ) : (
-                            <span className="text-[11px] text-[#9c7582] font-medium italic">Unrated</span>
-                          )}
+
+                            <h3 className="text-base font-bold text-[#230913] group-hover:text-[#5c152a] transition-colors leading-snug line-clamp-2">
+                              {item.title}
+                            </h3>
+
+                            {/* Streaming App & Duration */}
+                            <div className="mt-2 space-y-1">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#360e1c]">
+                                <span>📺</span>
+                                <span className="bg-[#faeaee] border border-[#e8bcc7] px-2 py-0.5 rounded-md text-[10px]">
+                                  {itemPlatform}
+                                </span>
+                              </div>
+
+                              {runtimeFormatted && (
+                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#704655]">
+                                  <span>⏱️</span>
+                                  <span>{runtimeFormatted}</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         </div>
 
-                        <h3 className="text-lg font-bold text-[#230913] group-hover:text-[#5c152a] transition-colors leading-snug">
-                          {item.title}
-                        </h3>
-
-                        <div className="flex items-center gap-2 mt-2">
-                          <span className="text-xs text-[#542031] bg-[#faf0f3] border border-[#eed0d7] px-2.5 py-0.5 rounded-md font-medium">
+                        {/* Status + Genre pill */}
+                        <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-[#f7e6eb]">
+                          <span className="text-[11px] text-[#542031] bg-[#faf0f3] border border-[#eed0d7] px-2 py-0.5 rounded-md font-medium">
                             {item.genre}
                           </span>
-                          <div className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${statusCfg.bg}`}>
+                          <div className={`flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border ${statusCfg.bg}`}>
                             <div className={`w-1.5 h-1.5 rounded-full ${statusCfg.dot}`} />
                             {item.status}
                           </div>
                         </div>
 
-                        {item.review && (
-                          <p className="mt-3.5 text-xs text-[#542031] bg-[#fdf7f9] border border-[#f0d5db] rounded-xl p-3 leading-relaxed italic line-clamp-3">
-                            “{item.review}”
+                        {itemNotes && (
+                          <p className="mt-2 text-xs text-[#542031] bg-[#fdf7f9] border border-[#f0d5db] rounded-xl p-2.5 leading-relaxed italic line-clamp-2">
+                            “{itemNotes}”
                           </p>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between pt-4 mt-4 border-t border-[#f2d5dc] text-xs">
-                        <span className="text-[10px] text-[#9c7582] font-mono">
-                          ID #{item.watchlist_id}
-                        </span>
+                      {/* Card Footer Actions */}
+                      <div className="flex items-center justify-between pt-3 mt-3 border-t border-[#f2d5dc] text-xs">
+                        <span className="text-[10px] text-[#9c7582] font-mono">#{item.watchlist_id}</span>
                         <div className="flex items-center gap-3">
                           <button
-                            onClick={() => setEditing(item)}
+                            onClick={() => {
+                              const parsed = parsePlatformAndNotes(item.review);
+                              setEditing({
+                                ...item,
+                                selectedPlatform: parsed.platform,
+                                customNotes: parsed.notes,
+                              });
+                            }}
                             className="text-[#5c152a] hover:text-[#230913] font-semibold transition cursor-pointer"
                           >
                             Edit
@@ -679,20 +807,20 @@ export default function App() {
         )}
 
         {/* ==========================================
-            PAGE 2: DEDICATED ADD TITLE PAGE
+            PAGE 2: ADD TITLE WITH PLATFORM SELECTOR
         ========================================== */}
         {activePage === 'add' && (
           <div className="max-w-2xl mx-auto bg-white border border-[#e2b7c2] rounded-3xl p-8 shadow-xl shadow-[#360e1c]/8">
             <div className="border-b border-[#f0cbd3] pb-4 mb-6">
-              <h2 className="text-2xl font-extrabold text-[#230913]">Add New Title</h2>
+              <h2 className="text-2xl font-extrabold text-[#230913]">Add Title to Library</h2>
               <p className="text-xs text-[#704655] mt-1 font-medium">
-                Save a movie, TV series, or anime directly to your live Supabase database.
+                Artwork and runtime are auto-detected; choose where you plan to stream it.
               </p>
             </div>
 
             {addSuccess && (
               <div className="mb-5 p-3.5 rounded-xl bg-[#edf6ee] border border-[#c0e3c5] text-[#1b4d24] text-xs font-bold flex items-center justify-between">
-                <span>✓ Successfully saved to your watchlist!</span>
+                <span>✓ Successfully saved with poster auto-discovery!</span>
                 <button onClick={() => setActivePage('library')} className="underline text-[#1b4d24]">
                   View in Library →
                 </button>
@@ -701,7 +829,9 @@ export default function App() {
 
             <form onSubmit={handleAddSubmit} className="space-y-4">
               <div>
-                <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Title Name</label>
+                <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">
+                  Title Name (Auto-fetches Poster & Runtime)
+                </label>
                 <input
                   required
                   placeholder="e.g. Interstellar, Severance, Jujutsu Kaisen"
@@ -713,7 +843,23 @@ export default function App() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Category</label>
+                  <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">
+                    Available On (Streaming App)
+                  </label>
+                  <select
+                    value={platform}
+                    onChange={(e) => setPlatform(e.target.value)}
+                    className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-3 py-2.5 text-sm text-[#230913] font-bold"
+                  >
+                    {PLATFORMS.map((p) => (
+                      <option key={p}>{p}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">
+                    Format
+                  </label>
                   <select
                     value={type}
                     onChange={(e) => setType(e.target.value)}
@@ -724,20 +870,20 @@ export default function App() {
                     <option>Anime</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Genre</label>
                   <input
-                    placeholder="e.g. Sci-Fi, Psychological Thriller"
+                    placeholder="e.g. Sci-Fi, Thriller"
                     value={genre}
                     onChange={(e) => setGenre(e.target.value)}
                     className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-3 py-2.5 text-sm text-[#230913]"
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Initial Status</label>
+                  <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Status</label>
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
@@ -754,7 +900,7 @@ export default function App() {
                     type="number"
                     min="1"
                     max="10"
-                    placeholder="Optional score"
+                    placeholder="Optional"
                     value={rating}
                     onChange={(e) => setRating(e.target.value)}
                     className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-3 py-2.5 text-sm text-[#230913]"
@@ -766,7 +912,7 @@ export default function App() {
                 <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Personal Notes or Review</label>
                 <textarea
                   rows="3"
-                  placeholder="What caught your interest or what did you think of the story?"
+                  placeholder="What makes you want to watch this?"
                   value={review}
                   onChange={(e) => setReview(e.target.value)}
                   className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] focus:outline-none focus:border-[#360e1c]"
@@ -779,7 +925,7 @@ export default function App() {
                   disabled={submitting}
                   className="flex-1 bg-[#360e1c] hover:bg-[#481427] text-white font-bold py-3.5 rounded-xl text-sm shadow-md shadow-[#360e1c]/25 transition cursor-pointer"
                 >
-                  {submitting ? 'Saving to Database...' : '+ Add to Collection'}
+                  {submitting ? 'Saving...' : '+ Add to Visual Collection'}
                 </button>
                 <button
                   type="button"
@@ -794,7 +940,7 @@ export default function App() {
         )}
 
         {/* ==========================================
-            PAGE 3: DEDICATED DROPPED LIST
+            PAGE 3: DROPPED ARCHIVE
         ========================================== */}
         {activePage === 'dropped' && (
           <div className="space-y-6">
@@ -803,7 +949,7 @@ export default function App() {
                 <span>🚫</span> Dropped Archive
               </h2>
               <p className="text-xs text-[#731f2d] mt-1 font-medium">
-                Titles you decided not to finish. You can keep personal notes on why, or restore them back to your active watchlist with a single click.
+                Titles you set aside. Restore them to your active watchlist whenever you are ready.
               </p>
             </div>
 
@@ -826,11 +972,6 @@ export default function App() {
                         <span className="text-xs text-[#704655] font-medium">{item.genre}</span>
                       </div>
                       <h3 className="text-base font-bold text-[#230913] mt-1">{item.title}</h3>
-                      {item.review && (
-                        <p className="text-xs text-[#542031] mt-2 italic bg-[#fdf7f9] p-2.5 rounded-xl border border-[#f0d5db]">
-                          “{item.review}”
-                        </p>
-                      )}
                     </div>
 
                     <div className="flex items-center gap-2 pt-4 mt-4 border-t border-[#f2d5dc]">
@@ -855,12 +996,45 @@ export default function App() {
         )}
 
         {/* ==========================================
-            PAGE 4: CINEAI STUDIO (3 TOOLS)
+            PAGE 4: CINEAI SUITE (TIME & PLATFORM AWARE)
         ========================================== */}
         {activePage === 'ai' && (
           <div className="space-y-6">
-            {/* Tool Selector Tabs with dark plum outlines & active states */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <button
+                onClick={() => { setAiTool('time'); setAiResult(''); }}
+                className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+                  aiTool === 'time'
+                    ? 'bg-[#360e1c] text-white shadow-md'
+                    : 'bg-white border-[#e8c6ce] hover:bg-[#faf0f3]'
+                }`}
+              >
+                <span className="text-xl">⏱️</span>
+                <h4 className={`text-sm font-bold mt-1 ${aiTool === 'time' ? 'text-white' : 'text-[#230913]'}`}>
+                  1. Time-Crunch
+                </h4>
+                <p className={`text-[11px] mt-0.5 font-medium ${aiTool === 'time' ? 'text-[#f5d0da]' : 'text-[#704655]'}`}>
+                  Match titles to your exact free minutes.
+                </p>
+              </button>
+
+              <button
+                onClick={() => { setAiTool('platform'); setAiResult(''); }}
+                className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+                  aiTool === 'platform'
+                    ? 'bg-[#360e1c] text-white shadow-md'
+                    : 'bg-white border-[#e8c6ce] hover:bg-[#faf0f3]'
+                }`}
+              >
+                <span className="text-xl">📺</span>
+                <h4 className={`text-sm font-bold mt-1 ${aiTool === 'platform' ? 'text-white' : 'text-[#230913]'}`}>
+                  2. Platform Hopper
+                </h4>
+                <p className={`text-[11px] mt-0.5 font-medium ${aiTool === 'platform' ? 'text-[#f5d0da]' : 'text-[#704655]'}`}>
+                  Pick only what is on your active app.
+                </p>
+              </button>
+
               <button
                 onClick={() => { setAiTool('mood'); setAiResult(''); }}
                 className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
@@ -871,27 +1045,10 @@ export default function App() {
               >
                 <span className="text-xl">🎯</span>
                 <h4 className={`text-sm font-bold mt-1 ${aiTool === 'mood' ? 'text-white' : 'text-[#230913]'}`}>
-                  1. CineMood Matcher
+                  3. CineMood
                 </h4>
                 <p className={`text-[11px] mt-0.5 font-medium ${aiTool === 'mood' ? 'text-[#f5d0da]' : 'text-[#704655]'}`}>
-                  Find a title tailored to your exact mood.
-                </p>
-              </button>
-
-              <button
-                onClick={() => { setAiTool('marathon'); setAiResult(''); }}
-                className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
-                  aiTool === 'marathon'
-                    ? 'bg-[#360e1c] text-white shadow-md'
-                    : 'bg-white border-[#e8c6ce] hover:bg-[#faf0f3]'
-                }`}
-              >
-                <span className="text-xl">🍿</span>
-                <h4 className={`text-sm font-bold mt-1 ${aiTool === 'marathon' ? 'text-white' : 'text-[#230913]'}`}>
-                  2. Double-Feature Marathon
-                </h4>
-                <p className={`text-[11px] mt-0.5 font-medium ${aiTool === 'marathon' ? 'text-[#f5d0da]' : 'text-[#704655]'}`}>
-                  Pairs 2 queue titles into a themed night.
+                  Vibe match from unwatched backlog.
                 </p>
               </button>
 
@@ -905,33 +1062,48 @@ export default function App() {
               >
                 <span className="text-xl">🌶️</span>
                 <h4 className={`text-sm font-bold mt-1 ${aiTool === 'roast' ? 'text-white' : 'text-[#230913]'}`}>
-                  3. Backlog Roast & Verdict
+                  4. Backlog Roast
                 </h4>
                 <p className={`text-[11px] mt-0.5 font-medium ${aiTool === 'roast' ? 'text-[#fcdbe2]' : 'text-[#704655]'}`}>
-                  Witty critic review of your unwatched queue.
+                  Witty critic verdict on procrastination.
                 </p>
               </button>
             </div>
 
-            {/* AI Control Box */}
             <div className="bg-white border border-[#e2b7c2] rounded-3xl p-6 sm:p-8 shadow-xl shadow-[#360e1c]/8">
               <div className="mb-4">
                 <h3 className="text-base font-bold text-[#230913]">
+                  {aiTool === 'time' && '⏱️ AI Time-Crunch Watch Planner'}
+                  {aiTool === 'platform' && '📺 AI Platform-Specific Curator'}
                   {aiTool === 'mood' && '✨ CineMood Matcher'}
-                  {aiTool === 'marathon' && '🍿 Double-Feature Marathon Generator'}
                   {aiTool === 'roast' && '🌶️ AI Taste Roast & Critic Verdict'}
                 </h3>
                 <p className="text-xs text-[#704655] mt-0.5 font-medium">
-                  {aiTool === 'mood' && 'Describe what you feel like watching, and AI will evaluate your queue.'}
-                  {aiTool === 'marathon' && 'Enter a theme (e.g., "mind games", "adrenaline rush") to get 2 matching titles.'}
-                  {aiTool === 'roast' && 'AI examines your entire queue to humorously call out what you have delayed watching.'}
+                  {aiTool === 'time' && 'Enter your free time (e.g. 90 mins, 45 mins), and AI fits an unwatched movie or episode.'}
+                  {aiTool === 'platform' && 'Pick your active streaming service to see what you should stream right now.'}
+                  {aiTool === 'mood' && 'Tell AI your exact vibe, and it will scan your unstreamed queue.'}
+                  {aiTool === 'roast' && 'AI examines your entire backlog and calls out the exact title you keep delaying.'}
                 </p>
               </div>
 
-              {/* Preset Chips */}
-              {aiTool === 'mood' && (
-                <div className="flex flex-wrap gap-1.5 mb-4">
-                  {MOOD_PRESETS.map((p) => (
+              {aiTool === 'time' && (
+                <div className="flex flex-wrap gap-2 mb-4">
+                  {['45 minutes', '90 minutes', '2 hours', '3+ hour epic marathon'].map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => { setAiPrompt(t); handleRunAi(t); }}
+                      className="text-[11px] font-semibold bg-[#fbf0f3] hover:bg-[#faeaee] border border-[#e8bcc7] text-[#4a1827] px-3 py-1.5 rounded-full transition cursor-pointer"
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {aiTool === 'platform' && (
+                <div className="flex flex-wrap gap-2 mb-4">
+                  {PLATFORMS.map((p) => (
                     <button
                       key={p}
                       type="button"
@@ -954,9 +1126,11 @@ export default function App() {
                     value={aiPrompt}
                     onChange={(e) => setAiPrompt(e.target.value)}
                     placeholder={
-                      aiTool === 'mood'
-                        ? 'Describe your vibe... (e.g., twisty mystery under 2 hours)'
-                        : 'Enter a theme... (e.g., dystopian sci-fi marathon)'
+                      aiTool === 'time'
+                        ? 'e.g., I have 1 hour 20 minutes before sleeping'
+                        : aiTool === 'platform'
+                        ? 'e.g., Netflix, Hotstar, or Prime'
+                        : 'e.g., twisty sci-fi mystery'
                     }
                     className="flex-1 bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-4 py-3 text-sm text-[#230913] focus:outline-none focus:border-[#360e1c] font-medium"
                   />
@@ -965,7 +1139,7 @@ export default function App() {
                     disabled={aiLoading}
                     className="bg-[#360e1c] hover:bg-[#481427] disabled:opacity-50 text-white font-bold text-sm px-6 py-3 rounded-xl shadow-md shadow-[#360e1c]/25 transition flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {aiLoading ? 'Analyzing...' : 'Generate Match'}
+                    {aiLoading ? 'Analyzing Runtimes...' : 'Run CineAI'}
                   </button>
                 </form>
               ) : (
@@ -975,15 +1149,14 @@ export default function App() {
                   onClick={() => handleRunAi('Roast my queue')}
                   className="w-full bg-[#8a1a36] hover:bg-[#9e1c3a] text-white font-bold py-3.5 rounded-xl text-sm shadow-md shadow-[#8a1a36]/25 transition cursor-pointer"
                 >
-                  {aiLoading ? 'Analyzing Queue & Writing Roast...' : "🔥 Roast My Watchlist & Pick Tonight's Title"}
+                  {aiLoading ? 'Evaluating Queue & Writing Verdict...' : "🔥 Roast My Watchlist & Call Out What I'm Delaying"}
                 </button>
               )}
 
-              {/* AI Result Card */}
               {aiResult && (
                 <div className="mt-5 p-5 rounded-2xl bg-[#faf0f3] border border-[#e8bcc7] text-sm text-[#2d0f19] flex items-start gap-3.5 shadow-xs">
                   <span className="text-2xl">
-                    {aiTool === 'mood' ? '🎯' : aiTool === 'marathon' ? '🍿' : '🎭'}
+                    {aiTool === 'time' ? '⏱️' : aiTool === 'platform' ? '📺' : aiTool === 'mood' ? '🎯' : '🌶️'}
                   </span>
                   <div className="flex-1 leading-relaxed font-medium whitespace-pre-line">
                     {aiResult}
@@ -1008,6 +1181,19 @@ export default function App() {
             </div>
 
             <div className="space-y-3">
+              <div>
+                <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Streaming Platform</label>
+                <select
+                  value={editing.selectedPlatform}
+                  onChange={(e) => setEditing({ ...editing, selectedPlatform: e.target.value })}
+                  className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-3.5 py-2.5 text-sm text-[#230913] font-bold"
+                >
+                  {PLATFORMS.map((p) => (
+                    <option key={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Watch Status</label>
                 <select
@@ -1035,12 +1221,12 @@ export default function App() {
               </div>
 
               <div>
-                <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Review</label>
+                <label className="text-[11px] font-bold text-[#4a1827] uppercase tracking-wider block mb-1">Review Notes</label>
                 <textarea
                   rows="3"
                   placeholder="Add your thoughts or review..."
-                  value={editing.review || ''}
-                  onChange={(e) => setEditing({ ...editing, review: e.target.value })}
+                  value={editing.customNotes || ''}
+                  onChange={(e) => setEditing({ ...editing, customNotes: e.target.value })}
                   className="w-full bg-[#fdf8fa] border border-[#e4b5bf] rounded-xl px-3.5 py-2.5 text-sm text-[#230913]"
                 />
               </div>
