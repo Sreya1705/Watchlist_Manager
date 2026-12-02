@@ -70,7 +70,7 @@ export default function App() {
   const [editing, setEditing] = useState(null);
 
   // AI Suite State
-  const [aiTool, setAiTool] = useState('mood'); // 'mood' | 'marathon' | 'roast'
+  const [aiTool, setAiTool] = useState('mood');
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiResult, setAiResult] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -202,7 +202,7 @@ export default function App() {
     if (aiTool === 'marathon') {
       promptPayload = `Curate a Double-Feature Movie Marathon from my unwatched list. Pair two complementary titles together around the theme: "${input || 'Unforgettable Night'}". Explain why they pair perfectly.`;
     } else if (aiTool === 'roast') {
-      promptPayload = `Act as an honest movie critic. Roast my unwatched watchlist with playful wit, name the exact title I have been procrastinating watching the most, and give me a compelling reason why I must watch it right now.`;
+      promptPayload = 'Act as an honest movie critic. Roast my unwatched watchlist with playful wit, name the exact title I have been procrastinating watching the most, and give me a compelling reason why I must watch it right now.';
     }
 
     try {
@@ -399,7 +399,7 @@ export default function App() {
         <div className="absolute bottom-20 left-10 w-[550px] h-[350px] bg-sky-600/10 rounded-full blur-[160px]" />
       </div>
 
-      {/* Top Navigation Bar with Page Switching */}
+      {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#050914]/85 border-b border-blue-500/15 shadow-lg shadow-black/20">
         <div className="max-w-6xl mx-auto px-5 h-20 flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -590,7 +590,7 @@ export default function App() {
               <div className="text-center py-20 border border-dashed border-blue-500/20 rounded-3xl bg-blue-950/10">
                 <h3 className="text-base font-bold text-white">No active titles found</h3>
                 <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                  Click the "Add Title" tab above to start populating your cinema collection.
+                  Click the Add Title tab above to start populating your cinema collection.
                 </p>
                 <button
                   onClick={() => setActivePage('add')}
@@ -911,7 +911,7 @@ export default function App() {
                 </p>
               </div>
 
-              {/* Preset Chips for Mood & Marathon */}
+              {/* Preset Chips */}
               {aiTool === 'mood' && (
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   {MOOD_PRESETS.map((p) => (
@@ -938,8 +938,8 @@ export default function App() {
                     onChange={(e) => setAiPrompt(e.target.value)}
                     placeholder={
                       aiTool === 'mood'
-                        ? "Describe your vibe... (e.g., 'twisty mystery under 2 hours')"
-                        : "Enter a theme... (e.g., 'dystopian sci-fi marathon')"
+                        ? 'Describe your vibe... (e.g., twisty mystery under 2 hours)'
+                        : 'Enter a theme... (e.g., dystopian sci-fi marathon)'
                     }
                     className="flex-1 bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-sky-400"
                   />
@@ -958,7 +958,7 @@ export default function App() {
                   onClick={() => handleRunAi('Roast my queue')}
                   className="w-full bg-gradient-to-r from-fuchsia-500 to-rose-500 hover:from-fuchsia-400 hover:to-rose-400 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-rose-500/25 transition cursor-pointer"
                 >
-                  {aiLoading ? 'Analyzing Queue & Writing Roast...' : '🔥 Roast My Watchlist & Pick Tonight\'s Title'}
+                  {aiLoading ? 'Analyzing Queue & Writing Roast...' : "🔥 Roast My Watchlist & Pick Tonight's Title"}
                 </button>
               )}
 
@@ -978,7 +978,75 @@ export default function App() {
         )}
       </main>
 
-      {/* Edit Modal (Accessible across pages) */}
+      {/* Edit Modal */}
       {editing && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
+            onSubmit={handleUpdate}
+            className="bg-[#070e1f] border border-blue-500/30 rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl"
+          >
+            <div className="border-b border-white/[0.08] pb-3">
+              <h3 className="text-base font-bold text-white">Update Entry</h3>
+              <p className="text-xs text-amber-400 font-semibold mt-0.5">{editing.title}</p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Watch Status</label>
+                <select
+                  value={editing.status}
+                  onChange={(e) => setEditing({ ...editing, status: e.target.value })}
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-slate-200"
+                >
+                  <option>Planning to Watch</option>
+                  <option>Watched</option>
+                  <option>Dropped</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="10"
+                  placeholder="Rate 1 to 10"
+                  value={editing.rating || ''}
+                  onChange={(e) => setEditing({ ...editing, rating: e.target.value })}
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Review</label>
+                <textarea
+                  rows="3"
+                  placeholder="Add your thoughts or review..."
+                  value={editing.review || ''}
+                  onChange={(e) => setEditing({ ...editing, review: e.target.value })}
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-3 pt-2">
+              <button
+                type="submit"
+                className="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
+              >
+                Update
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="px-4 bg-white/[0.08] hover:bg-white/[0.12] text-slate-300 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
