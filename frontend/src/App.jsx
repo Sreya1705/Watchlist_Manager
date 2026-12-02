@@ -18,17 +18,17 @@ const STATUS_CONFIG = {
     dot: 'bg-amber-400',
   },
   Dropped: {
-    bg: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
-    dot: 'bg-slate-400',
+    bg: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    dot: 'bg-rose-400',
   },
 };
 
 const MOOD_PRESETS = [
-  { label: '🍿 Popcorn Blockbuster', query: 'action-packed high octane blockbuster' },
-  { label: '🧠 Mind Bender', query: 'deep psychological twisty sci-fi or mystery' },
-  { label: '😂 Chill Laughs', query: 'lighthearted feel-good comfort comedy' },
-  { label: '🌧️ Slow-Burn Drama', query: 'atmospheric character-driven intense drama' },
-  { label: '⚡ Epic Anime', query: 'hype story with great battles or supernatural mystery' },
+  '🍿 Action Popcorn',
+  '🧠 Mind Bender Thriller',
+  '😂 Comfort Comedy',
+  '🌧️ Slow-Burn Drama',
+  '⚡ Supernatural Anime',
 ];
 
 export default function App() {
@@ -43,21 +43,20 @@ export default function App() {
   const [authPassword, setAuthPassword] = useState('');
   const [authError, setAuthError] = useState('');
 
-  // App Data State
+  // Page Navigation: 'library' | 'add' | 'dropped' | 'ai'
+  const [activePage, setActivePage] = useState('library');
+
+  // App Data
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Filters & Search
+  // Library Filters
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('All');
   const [filterStatus, setFilterStatus] = useState('All');
 
-  // Modals
-  const [showAdd, setShowAdd] = useState(false);
-  const [editing, setEditing] = useState(null);
-
-  // Form states
+  // Add Form State
   const [title, setTitle] = useState('');
   const [type, setType] = useState('Movie');
   const [genre, setGenre] = useState('Sci-Fi');
@@ -65,10 +64,15 @@ export default function App() {
   const [rating, setRating] = useState('');
   const [review, setReview] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [addSuccess, setAddSuccess] = useState(false);
 
-  // AI Mood Picker
-  const [mood, setMood] = useState('');
-  const [aiPick, setAiPick] = useState('');
+  // Edit Modal
+  const [editing, setEditing] = useState(null);
+
+  // AI Suite State
+  const [aiTool, setAiTool] = useState('mood'); // 'mood' | 'marathon' | 'roast'
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiResult, setAiResult] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
 
   const fetchWatchlist = async () => {
@@ -92,15 +96,14 @@ export default function App() {
     }
   }, [currentUser]);
 
+  // Auth Submit
   const handleAuthSubmit = (e) => {
     e.preventDefault();
     setAuthError('');
-
     if (!authEmail.trim() || !authPassword.trim()) {
       setAuthError('Please fill in all required fields.');
       return;
     }
-
     if (authMode === 'signup' && !authName.trim()) {
       setAuthError('Please enter your full name.');
       return;
@@ -114,9 +117,6 @@ export default function App() {
 
     localStorage.setItem('watchlist_user', JSON.stringify(userData));
     setCurrentUser(userData);
-    setAuthName('');
-    setAuthEmail('');
-    setAuthPassword('');
   };
 
   const handleLogout = () => {
@@ -124,10 +124,12 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  const handleAdd = async (e) => {
+  // Add Title
+  const handleAddSubmit = async (e) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSubmitting(true);
+    setAddSuccess(false);
     try {
       await fetch(`${API_URL}/watchlist`, {
         method: 'POST',
@@ -146,13 +148,15 @@ export default function App() {
       setStatus('Planning to Watch');
       setRating('');
       setReview('');
-      setShowAdd(false);
+      setAddSuccess(true);
       fetchWatchlist();
+      setTimeout(() => setAddSuccess(false), 3000);
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Update
   const handleUpdate = async (e) => {
     e.preventDefault();
     await fetch(`${API_URL}/watchlist/${editing.watchlist_id}`, {
@@ -168,131 +172,216 @@ export default function App() {
     fetchWatchlist();
   };
 
+  // Delete
   const handleDelete = async (id) => {
     await fetch(`${API_URL}/watchlist/${id}`, { method: 'DELETE' });
     fetchWatchlist();
   };
 
-  const triggerAi = async (moodQuery) => {
-    const q = moodQuery || mood;
-    if (!q.trim()) return;
+  // Restore Dropped
+  const handleRestore = async (item) => {
+    await fetch(`${API_URL}/watchlist/${item.watchlist_id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Planning to Watch',
+        rating: item.rating,
+        review: item.review,
+      }),
+    });
+    fetchWatchlist();
+  };
+
+  // AI Feature Handler
+  const handleRunAi = async (customPrompt) => {
+    const input = customPrompt || aiPrompt;
     setAiLoading(true);
-    setAiPick('');
+    setAiResult('');
+
+    let promptPayload = input;
+    if (aiTool === 'marathon') {
+      promptPayload = `Curate a Double-Feature Movie Marathon from my unwatched list. Pair two complementary titles together around the theme: "${input || 'Unforgettable Night'}". Explain why they pair perfectly.`;
+    } else if (aiTool === 'roast') {
+      promptPayload = `Act as an honest movie critic. Roast my unwatched watchlist with playful wit, name the exact title I have been procrastinating watching the most, and give me a compelling reason why I must watch it right now.`;
+    }
+
     try {
       const res = await fetch(`${API_URL}/ai/recommend`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mood: q }),
+        body: JSON.stringify({ mood: promptPayload }),
       });
       const data = await res.json();
-      setAiPick(data.recommendation);
+      setAiResult(data.recommendation);
     } catch {
-      setAiPick('Recommendation engine is temporarily busy. Please retry.');
+      setAiResult('AI service is temporarily busy. Please retry in a moment.');
     } finally {
       setAiLoading(false);
     }
   };
 
-  // Auth Screen
+  // ==========================================
+  // VIEW: AUTH SCREEN (SPLIT-SCREEN HERO)
+  // ==========================================
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-gradient-to-b from-[#060b18] via-[#040711] to-[#020307] text-slate-100 flex items-center justify-center p-4 relative overflow-hidden font-sans">
-        <div className="absolute -top-32 left-1/4 w-[500px] h-[350px] bg-blue-600/20 rounded-full blur-[140px] pointer-events-none" />
-        <div className="absolute -bottom-32 right-1/4 w-[500px] h-[350px] bg-cyan-500/15 rounded-full blur-[140px] pointer-events-none" />
+      <div className="min-h-screen bg-gradient-to-b from-[#060b18] via-[#040711] to-[#010206] text-slate-100 flex items-center justify-center p-4 sm:p-8 relative overflow-hidden font-sans">
+        <div className="absolute -top-32 left-1/4 w-[600px] h-[400px] bg-blue-600/20 rounded-full blur-[150px] pointer-events-none" />
+        <div className="absolute -bottom-32 right-1/4 w-[600px] h-[400px] bg-sky-500/15 rounded-full blur-[150px] pointer-events-none" />
 
-        <div className="w-full max-w-md bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-blue-500/20 rounded-3xl p-8 backdrop-blur-2xl shadow-2xl relative z-10">
-          <div className="text-center mb-6">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-400 via-sky-400 to-blue-500 p-[1px] mx-auto mb-4 shadow-xl shadow-blue-500/20">
-              <div className="w-full h-full bg-[#060b18] rounded-[15px] flex items-center justify-center">
-                <svg className="w-7 h-7 text-amber-400" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M4 6.75A2.75 2.75 0 016.75 4h10.5A2.75 2.75 0 0120 6.75v10.5A2.75 2.75 0 0117.25 20H6.75A2.75 2.75 0 014 17.25V6.75zM10.5 8.5v7l5.5-3.5-5.5-3.5z" />
-                </svg>
+        <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-8 items-center relative z-10">
+          {/* Left Column: Catchy Showcase */}
+          <div className="lg:col-span-7 space-y-6">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 via-sky-400 to-blue-500 p-[1px] shadow-lg shadow-blue-500/25">
+                <div className="w-full h-full bg-[#050914] rounded-[15px] flex items-center justify-center">
+                  <svg className="w-6 h-6 text-amber-400" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M4 6.75A2.75 2.75 0 016.75 4h10.5A2.75 2.75 0 0120 6.75v10.5A2.75 2.75 0 0117.25 20H6.75A2.75 2.75 0 014 17.25V6.75zM10.5 8.5v7l5.5-3.5-5.5-3.5z" />
+                  </svg>
+                </div>
+              </div>
+              <span className="text-xl font-bold tracking-tight text-white">Watchlist Studio</span>
+            </div>
+
+            <div className="space-y-3">
+              <h1 className="text-4xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
+                Stop scrolling.<br />
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-amber-300 to-sky-400">
+                  Start watching.
+                </span>
+              </h1>
+              <p className="text-base sm:text-lg text-slate-300 font-normal leading-relaxed max-w-xl">
+                Turn endless browsing into your ultimate curated cinema vault. Organize films, track binge queues, and discover your next favorite frame.
+              </p>
+            </div>
+
+            {/* Feature Bullets */}
+            <div className="space-y-3.5 pt-2">
+              <div className="flex items-start gap-3 bg-blue-950/20 border border-blue-500/20 p-3 rounded-2xl">
+                <span className="text-xl">🍿</span>
+                <div>
+                  <h4 className="text-sm font-bold text-white">Zero Decision Fatigue</h4>
+                  <p className="text-xs text-slate-400">Instant mood-based picks, double-feature marathons, and AI backlog analysis.</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 bg-blue-950/20 border border-blue-500/20 p-3 rounded-2xl">
+                <span className="text-xl">🎬</span>
+                <div>
+                  <h4 className="text-sm font-bold text-white">All-in-One Catalog</h4>
+                  <p className="text-xs text-slate-400">Dedicated shelves for Movies, TV Shows, and Anime with custom ratings and reviews.</p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 bg-blue-950/20 border border-blue-500/20 p-3 rounded-2xl">
+                <span className="text-xl">📊</span>
+                <div>
+                  <h4 className="text-sm font-bold text-white">Dedicated Dropped Archive</h4>
+                  <p className="text-xs text-slate-400">Keep dropped titles organized separately with one-click restore anytime.</p>
+                </div>
               </div>
             </div>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">Watchlist Studio</h1>
-            <p className="text-xs text-slate-400 mt-2 font-medium">3-Tier Movie, Show & Anime Management Platform</p>
           </div>
 
-          <div className="flex bg-[#03060f]/60 p-1 rounded-xl border border-white/[0.08] mb-6">
-            <button
-              type="button"
-              onClick={() => { setAuthMode('login'); setAuthError(''); }}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                authMode === 'login' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => { setAuthMode('signup'); setAuthError(''); }}
-              className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
-                authMode === 'signup' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Create Account
-            </button>
-          </div>
-
-          {authError && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium">
-              {authError}
+          {/* Right Column: Auth Card */}
+          <div className="lg:col-span-5 bg-gradient-to-b from-[#091226]/80 to-[#02050e]/95 border border-blue-500/25 rounded-3xl p-8 backdrop-blur-2xl shadow-2xl">
+            <div className="flex bg-[#02050e]/80 p-1 rounded-xl border border-white/[0.08] mb-6">
+              <button
+                type="button"
+                onClick={() => { setAuthMode('login'); setAuthError(''); }}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  authMode === 'login' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAuthMode('signup'); setAuthError(''); }}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                  authMode === 'signup' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Create Account
+              </button>
             </div>
-          )}
 
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authMode === 'signup' && (
-              <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g., Alex Johnson"
-                  value={authName}
-                  onChange={(e) => setAuthName(e.target.value)}
-                  className="w-full bg-[#03060f]/80 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
-                />
+            {authError && (
+              <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium">
+                {authError}
               </div>
             )}
 
-            <div>
-              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Email Address</label>
-              <input
-                type="email"
-                required
-                placeholder="name@example.com"
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                className="w-full bg-[#03060f]/80 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
-              />
-            </div>
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              {authMode === 'signup' && (
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., Alex Johnson"
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
+                  />
+                </div>
+              )}
 
-            <div>
-              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Password</label>
-              <input
-                type="password"
-                required
-                placeholder="••••••••"
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                className="w-full bg-[#03060f]/80 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
-              />
-            </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Email Address</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="name@example.com"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="w-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold py-3 rounded-xl text-sm shadow-lg shadow-amber-500/25 transition cursor-pointer mt-2"
-            >
-              {authMode === 'login' ? 'Sign In to Dashboard' : 'Register & Enter Studio'}
-            </button>
-          </form>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Password</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="••••••••"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="w-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold py-3 rounded-xl text-sm shadow-lg shadow-amber-500/25 transition cursor-pointer mt-2"
+              >
+                {authMode === 'login' ? 'Sign In to Studio' : 'Create Account & Enter'}
+              </button>
+            </form>
+
+            <p className="text-center text-[11px] text-slate-500 mt-6">
+              Connected to Live Supabase DB & Render API
+            </p>
+          </div>
         </div>
       </div>
     );
   }
 
-  // Dashboard calculations
-  const filtered = items.filter((item) => {
+  // Active / Dropped separation
+  const activeItems = items.filter((i) => i.status !== 'Dropped');
+  const droppedItems = items.filter((i) => i.status === 'Dropped');
+
+  // Stats
+  const watchedCount = items.filter((i) => i.status === 'Watched').length;
+  const planningCount = items.filter((i) => i.status === 'Planning to Watch').length;
+  const ratedItems = items.filter((i) => i.rating);
+  const avgRating = ratedItems.length
+    ? (ratedItems.reduce((sum, i) => sum + i.rating, 0) / ratedItems.length).toFixed(1)
+    : '—';
+
+  // Filtered Library
+  const filteredActive = activeItems.filter((item) => {
     const matchSearch =
       item.title.toLowerCase().includes(search.toLowerCase()) ||
       item.genre.toLowerCase().includes(search.toLowerCase());
@@ -300,15 +389,6 @@ export default function App() {
     const matchStatus = filterStatus === 'All' || item.status === filterStatus;
     return matchSearch && matchType && matchStatus;
   });
-
-  const watchedCount = items.filter((i) => i.status === 'Watched').length;
-  const planningCount = items.filter((i) => i.status === 'Planning to Watch').length;
-  const droppedCount = items.filter((i) => i.status === 'Dropped').length;
-  const ratedItems = items.filter((i) => i.rating);
-  const avgRating = ratedItems.length
-    ? (ratedItems.reduce((sum, i) => sum + i.rating, 0) / ratedItems.length).toFixed(1)
-    : '—';
-  const progressPercent = items.length ? Math.round((watchedCount / items.length) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-[#050914] via-[#03060f] to-[#010206] text-slate-100 selection:bg-amber-400 selection:text-slate-950 font-sans relative overflow-x-hidden">
@@ -319,7 +399,7 @@ export default function App() {
         <div className="absolute bottom-20 left-10 w-[550px] h-[350px] bg-sky-600/10 rounded-full blur-[160px]" />
       </div>
 
-      {/* Header Bar */}
+      {/* Top Navigation Bar with Page Switching */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#050914]/85 border-b border-blue-500/15 shadow-lg shadow-black/20">
         <div className="max-w-6xl mx-auto px-5 h-20 flex items-center justify-between">
           <div className="flex items-center gap-4">
@@ -331,225 +411,81 @@ export default function App() {
               </div>
             </div>
             <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white drop-shadow-xs">
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
                 Watchlist Studio
               </h1>
               <p className="text-xs text-slate-400 font-medium">3-Tier Movie, Show & Anime Tracker</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setShowAdd(true)}
-              className="flex items-center gap-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/25 transition cursor-pointer"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-              </svg>
-              Add Title
-            </button>
-
-            <div className="flex items-center gap-2 bg-white/[0.05] border border-blue-500/20 px-3 py-1.5 rounded-xl">
-              <div className="w-6 h-6 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center">
-                {currentUser.avatar}
-              </div>
-              <span className="text-xs font-semibold text-slate-200 hidden sm:inline">
-                {currentUser.name}
-              </span>
-              <button
-                onClick={handleLogout}
-                title="Sign Out"
-                className="text-[11px] text-slate-400 hover:text-rose-400 transition ml-1 cursor-pointer font-medium"
-              >
-                Sign Out
-              </button>
+          {/* User Badge & Sign Out */}
+          <div className="flex items-center gap-2 bg-white/[0.05] border border-blue-500/20 px-3 py-1.5 rounded-xl">
+            <div className="w-6 h-6 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center">
+              {currentUser.avatar}
             </div>
+            <span className="text-xs font-semibold text-slate-200 hidden sm:inline">
+              {currentUser.name}
+            </span>
+            <button
+              onClick={handleLogout}
+              title="Sign Out"
+              className="text-[11px] text-slate-400 hover:text-rose-400 transition ml-1 cursor-pointer font-medium"
+            >
+              Sign Out
+            </button>
           </div>
+        </div>
+
+        {/* Primary Page Navigation Tabs */}
+        <div className="max-w-6xl mx-auto px-5 flex gap-2 border-t border-white/[0.04] py-2 overflow-x-auto">
+          <button
+            onClick={() => setActivePage('library')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              activePage === 'library'
+                ? 'bg-amber-400 text-slate-950 shadow-md'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            🎬 Watchlist ({activeItems.length})
+          </button>
+
+          <button
+            onClick={() => setActivePage('add')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              activePage === 'add'
+                ? 'bg-amber-400 text-slate-950 shadow-md'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            ➕ Add Title
+          </button>
+
+          <button
+            onClick={() => setActivePage('dropped')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              activePage === 'dropped'
+                ? 'bg-rose-500 text-white shadow-md'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            🚫 Dropped List ({droppedItems.length})
+          </button>
+
+          <button
+            onClick={() => setActivePage('ai')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              activePage === 'ai'
+                ? 'bg-sky-500 text-slate-950 shadow-md'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            ✨ CineAI Studio (3 Tools)
+          </button>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-5 py-8 space-y-7 relative z-10">
-        {/* Analytics Row */}
-        <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Collection</span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-3xl font-extrabold text-white tracking-tight">{items.length}</span>
-              <span className="text-xs text-slate-400 font-medium">Titles</span>
-            </div>
-            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
-              <div className="bg-amber-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${Math.min(items.length * 10, 100)}%` }} />
-            </div>
-          </div>
-
-          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
-            <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Completed</span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-3xl font-extrabold text-emerald-300 tracking-tight">{watchedCount}</span>
-              <span className="text-xs text-slate-400 font-medium">{progressPercent}% rate</span>
-            </div>
-            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
-              <div className="bg-emerald-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${progressPercent}%` }} />
-            </div>
-          </div>
-
-          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
-            <span className="text-xs font-semibold text-sky-400 uppercase tracking-wider">Up Next</span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-3xl font-extrabold text-sky-300 tracking-tight">{planningCount}</span>
-              <span className="text-xs text-slate-400 font-medium">{droppedCount} dropped</span>
-            </div>
-            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
-              <div className="bg-sky-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${items.length ? (planningCount / items.length) * 100 : 0}%` }} />
-            </div>
-          </div>
-
-          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
-            <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Average Score</span>
-            <div className="flex items-baseline justify-between mt-2">
-              <span className="text-3xl font-extrabold text-amber-300 tracking-tight">{avgRating}</span>
-              <span className="text-xs text-slate-400 font-medium">out of 10</span>
-            </div>
-            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
-              <div
-                className="bg-amber-400 h-1.5 rounded-full transition-all duration-500"
-                style={{ width: `${avgRating !== '—' ? (Number(avgRating) / 10) * 100 : 0}%` }}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* CineAI Recommender */}
-        <section className="relative overflow-hidden rounded-2xl border border-sky-500/30 bg-gradient-to-br from-blue-950/60 via-[#071126] to-[#02050e] p-6 shadow-2xl shadow-blue-950/50">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300">
-                ✨
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">CineAI Recommendation Engine</h2>
-                <p className="text-xs text-slate-400 font-medium">Describe your mood, and AI will evaluate your queue to recommend the ideal match.</p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {MOOD_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => {
-                    setMood(p.query);
-                    triggerAi(p.query);
-                  }}
-                  className="text-[11px] font-semibold bg-white/[0.05] hover:bg-sky-500/20 border border-white/[0.08] hover:border-sky-400/40 text-slate-300 hover:text-white px-2.5 py-1 rounded-full transition cursor-pointer"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              triggerAi();
-            }}
-            className="flex flex-col sm:flex-row gap-2.5"
-          >
-            <div className="relative flex-1">
-              <input
-                type="text"
-                value={mood}
-                onChange={(e) => setMood(e.target.value)}
-                placeholder="Type your vibe... (e.g., 'fast-paced mystery under 2 hours' or 'inspiring sci-fi')"
-                className="w-full bg-[#02050e]/70 border border-blue-500/30 rounded-xl pl-4 pr-10 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400 transition"
-              />
-              {mood && (
-                <button
-                  type="button"
-                  onClick={() => setMood('')}
-                  className="absolute right-3 top-3 text-slate-500 hover:text-slate-300 text-xs"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-            <button
-              type="submit"
-              disabled={aiLoading}
-              className="bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-sm px-6 py-3 rounded-xl shadow-lg shadow-sky-500/30 transition flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {aiLoading ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin" />
-                  Analyzing Queue...
-                </>
-              ) : (
-                'Find Match'
-              )}
-            </button>
-          </form>
-
-          {aiPick && (
-            <div className="mt-4 p-4 rounded-xl bg-blue-900/30 border border-sky-400/30 backdrop-blur-md text-sm text-sky-100 flex items-start gap-3">
-              <span className="text-xl">🎯</span>
-              <div className="flex-1 leading-relaxed font-medium">{aiPick}</div>
-            </div>
-          )}
-        </section>
-
-        {/* Filter & Search Bar */}
-        <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-blue-950/20 border border-blue-500/20 p-3 rounded-2xl backdrop-blur-sm">
-          <div className="flex flex-wrap gap-1 bg-[#02050e]/60 p-1 rounded-xl border border-white/[0.08]">
-            {['All', 'Planning to Watch', 'Watched', 'Dropped'].map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setFilterStatus(tab)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  filterStatus === tab
-                    ? 'bg-amber-400 text-slate-950 shadow-md'
-                    : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
-                }`}
-              >
-                {tab}
-                {tab === 'All'
-                  ? ` (${items.length})`
-                  : tab === 'Watched'
-                  ? ` (${watchedCount})`
-                  : tab === 'Planning to Watch'
-                  ? ` (${planningCount})`
-                  : ` (${droppedCount})`}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex gap-2.5">
-            <div className="relative flex-1 md:w-64">
-              <input
-                placeholder="Search title, genre..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-[#02050e]/60 border border-blue-500/25 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
-              />
-              <svg className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-4.35-4.35M17 11A6 11 0 115 11a6 11 0 0112 0z" />
-              </svg>
-            </div>
-
-            <select
-              value={filterType}
-              onChange={(e) => setFilterType(e.target.value)}
-              className="bg-[#02050e]/60 border border-blue-500/25 text-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-amber-400"
-            >
-              <option value="All">All Formats</option>
-              <option value="Movie">Movie</option>
-              <option value="Show">Show</option>
-              <option value="Anime">Anime</option>
-            </select>
-          </div>
-        </section>
-
-        {/* Content Cards */}
+        {/* Connection status warning */}
         {error && (
           <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between">
             <span className="text-sm text-amber-200 font-medium">{error}</span>
@@ -559,147 +495,224 @@ export default function App() {
           </div>
         )}
 
-        {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-52 rounded-2xl bg-blue-950/20 border border-blue-500/10 animate-pulse p-5 space-y-4">
-                <div className="h-4 bg-white/[0.08] rounded-md w-3/4" />
-                <div className="h-3 bg-white/[0.05] rounded-md w-1/2" />
-                <div className="h-16 bg-white/[0.03] rounded-md w-full" />
+        {/* ==========================================
+            PAGE 1: MAIN WATCHLIST LIBRARY
+        ========================================== */}
+        {activePage === 'library' && (
+          <div className="space-y-7">
+            {/* Analytics Cards */}
+            <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md">
+                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Active Queue</span>
+                <div className="flex items-baseline justify-between mt-2">
+                  <span className="text-3xl font-extrabold text-white tracking-tight">{activeItems.length}</span>
+                  <span className="text-xs text-slate-400 font-medium">Titles</span>
+                </div>
               </div>
-            ))}
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="text-center py-20 border border-dashed border-blue-500/20 rounded-3xl bg-blue-950/10">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 text-xl mb-3">
-              🎬
-            </div>
-            <h3 className="text-base font-bold text-white">No titles in this view</h3>
-            <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto font-medium">
-              Start building your personal watchlist library by adding movies, shows, or animes.
-            </p>
-            <button
-              onClick={() => setShowAdd(true)}
-              className="mt-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer"
-            >
-              + Add Title Now
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filtered.map((item) => {
-              const statusCfg = STATUS_CONFIG[item.status] || STATUS_CONFIG['Planning to Watch'];
-              const typeBadge = TYPE_BADGES[item.type] || TYPE_BADGES['Movie'];
 
-              return (
-                <article
-                  key={item.watchlist_id}
-                  className="group relative bg-gradient-to-b from-[#091226]/60 to-[#02050e]/80 hover:from-[#0d1a38]/80 hover:to-[#050b1a] border border-blue-500/20 hover:border-amber-400/50 rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-500/10 backdrop-blur-md"
+              <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md">
+                <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Watched</span>
+                <div className="flex items-baseline justify-between mt-2">
+                  <span className="text-3xl font-extrabold text-emerald-300 tracking-tight">{watchedCount}</span>
+                  <span className="text-xs text-slate-400 font-medium">Completed</span>
+                </div>
+              </div>
+
+              <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md">
+                <span className="text-xs font-semibold text-sky-400 uppercase tracking-wider">Up Next</span>
+                <div className="flex items-baseline justify-between mt-2">
+                  <span className="text-3xl font-extrabold text-sky-300 tracking-tight">{planningCount}</span>
+                  <span className="text-xs text-slate-400 font-medium">Backlog</span>
+                </div>
+              </div>
+
+              <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md">
+                <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Average Rating</span>
+                <div className="flex items-baseline justify-between mt-2">
+                  <span className="text-3xl font-extrabold text-amber-300 tracking-tight">{avgRating}</span>
+                  <span className="text-xs text-slate-400 font-medium">/ 10</span>
+                </div>
+              </div>
+            </section>
+
+            {/* Filter & Search Bar */}
+            <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-blue-950/20 border border-blue-500/20 p-3 rounded-2xl backdrop-blur-sm">
+              <div className="flex flex-wrap gap-1 bg-[#02050e]/60 p-1 rounded-xl border border-white/[0.08]">
+                {['All', 'Planning to Watch', 'Watched'].map((tab) => (
+                  <button
+                    key={tab}
+                    onClick={() => setFilterStatus(tab)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      filterStatus === tab
+                        ? 'bg-amber-400 text-slate-950 shadow-md'
+                        : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex gap-2.5">
+                <div className="relative flex-1 md:w-64">
+                  <input
+                    placeholder="Search title, genre..."
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="w-full bg-[#02050e]/60 border border-blue-500/25 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                  />
+                  <svg className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-4.35-4.35M17 11A6 11 0 115 11a6 11 0 0112 0z" />
+                  </svg>
+                </div>
+
+                <select
+                  value={filterType}
+                  onChange={(e) => setFilterType(e.target.value)}
+                  className="bg-[#02050e]/60 border border-blue-500/25 text-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-amber-400"
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border uppercase tracking-wider ${typeBadge}`}>
-                        {item.type}
-                      </span>
-                      {item.rating ? (
-                        <div className="flex items-center gap-1 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-lg text-amber-300 font-extrabold text-xs">
-                          <span>★</span>
-                          <span>{item.rating}/10</span>
+                  <option value="All">All Formats</option>
+                  <option value="Movie">Movie</option>
+                  <option value="Show">Show</option>
+                  <option value="Anime">Anime</option>
+                </select>
+              </div>
+            </section>
+
+            {/* Grid */}
+            {loading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="h-52 rounded-2xl bg-blue-950/20 border border-blue-500/10 animate-pulse p-5" />
+                ))}
+              </div>
+            ) : filteredActive.length === 0 ? (
+              <div className="text-center py-20 border border-dashed border-blue-500/20 rounded-3xl bg-blue-950/10">
+                <h3 className="text-base font-bold text-white">No active titles found</h3>
+                <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
+                  Click the "Add Title" tab above to start populating your cinema collection.
+                </p>
+                <button
+                  onClick={() => setActivePage('add')}
+                  className="mt-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
+                >
+                  + Add Your First Title
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {filteredActive.map((item) => {
+                  const statusCfg = STATUS_CONFIG[item.status] || STATUS_CONFIG['Planning to Watch'];
+                  const typeBadge = TYPE_BADGES[item.type] || TYPE_BADGES['Movie'];
+
+                  return (
+                    <article
+                      key={item.watchlist_id}
+                      className="group relative bg-gradient-to-b from-[#091226]/60 to-[#02050e]/80 hover:from-[#0d1a38]/80 hover:to-[#050b1a] border border-blue-500/20 hover:border-amber-400/50 rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-500/10 backdrop-blur-md"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between mb-3">
+                          <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border uppercase tracking-wider ${typeBadge}`}>
+                            {item.type}
+                          </span>
+                          {item.rating ? (
+                            <div className="flex items-center gap-1 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-lg text-amber-300 font-extrabold text-xs">
+                              <span>★</span>
+                              <span>{item.rating}/10</span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 font-medium italic">Unrated</span>
+                          )}
                         </div>
-                      ) : (
-                        <span className="text-[11px] text-slate-500 font-medium italic">Unrated</span>
-                      )}
-                    </div>
 
-                    <h3 className="text-lg font-bold text-white group-hover:text-amber-300 transition-colors leading-snug">
-                      {item.title}
-                    </h3>
+                        <h3 className="text-lg font-bold text-white group-hover:text-amber-300 transition-colors leading-snug">
+                          {item.title}
+                        </h3>
 
-                    <div className="flex items-center gap-2 mt-2">
-                      <span className="text-xs text-slate-300 bg-white/[0.05] border border-white/[0.08] px-2.5 py-0.5 rounded-md font-medium">
-                        {item.genre}
-                      </span>
-                      <div className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${statusCfg.bg}`}>
-                        <div className={`w-1.5 h-1.5 rounded-full ${statusCfg.dot}`} />
-                        {item.status}
+                        <div className="flex items-center gap-2 mt-2">
+                          <span className="text-xs text-slate-300 bg-white/[0.05] border border-white/[0.08] px-2.5 py-0.5 rounded-md font-medium">
+                            {item.genre}
+                          </span>
+                          <div className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${statusCfg.bg}`}>
+                            <div className={`w-1.5 h-1.5 rounded-full ${statusCfg.dot}`} />
+                            {item.status}
+                          </div>
+                        </div>
+
+                        {item.review && (
+                          <p className="mt-3.5 text-xs text-slate-300 bg-[#02050e]/60 border border-blue-500/15 rounded-xl p-3 leading-relaxed italic line-clamp-3">
+                            “{item.review}”
+                          </p>
+                        )}
                       </div>
-                    </div>
 
-                    {item.review ? (
-                      <p className="mt-3.5 text-xs text-slate-300 bg-[#02050e]/60 border border-blue-500/15 rounded-xl p-3 leading-relaxed italic line-clamp-3">
-                        “{item.review}”
-                      </p>
-                    ) : (
-                      <div className="h-4" />
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between pt-4 mt-4 border-t border-white/[0.08] text-xs">
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      #{item.watchlist_id}
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <button
-                        onClick={() => setEditing(item)}
-                        className="text-slate-400 hover:text-white font-medium transition cursor-pointer"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => handleDelete(item.watchlist_id)}
-                        className="text-slate-500 hover:text-rose-400 font-medium transition cursor-pointer"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+                      <div className="flex items-center justify-between pt-4 mt-4 border-t border-white/[0.08] text-xs">
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          ID #{item.watchlist_id}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => setEditing(item)}
+                            className="text-slate-400 hover:text-white font-medium transition cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => handleDelete(item.watchlist_id)}
+                            className="text-slate-500 hover:text-rose-400 font-medium transition cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
-      </main>
 
-      {/* Add Modal */}
-      {showAdd && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <form
-            onSubmit={handleAdd}
-            className="bg-[#070e1f] border border-blue-500/30 rounded-3xl p-6 w-full max-w-lg space-y-4 shadow-2xl relative"
-          >
-            <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
-              <div>
-                <h3 className="text-lg font-bold text-white">Add to Watchlist</h3>
-                <p className="text-xs text-slate-400 font-medium">Save a new title to your collection.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAdd(false)}
-                className="w-8 h-8 rounded-full bg-white/[0.06] text-slate-400 hover:text-white flex items-center justify-center text-sm cursor-pointer"
-              >
-                ✕
-              </button>
+        {/* ==========================================
+            PAGE 2: DEDICATED ADD TITLE PAGE
+        ========================================== */}
+        {activePage === 'add' && (
+          <div className="max-w-2xl mx-auto bg-gradient-to-b from-[#091226]/80 to-[#02050e]/90 border border-blue-500/30 rounded-3xl p-8 backdrop-blur-xl shadow-2xl">
+            <div className="border-b border-white/[0.08] pb-4 mb-6">
+              <h2 className="text-2xl font-extrabold text-white">Add New Title</h2>
+              <p className="text-xs text-slate-400 mt-1 font-medium">
+                Save a movie, TV series, or anime directly to your live Supabase database.
+              </p>
             </div>
 
-            <div className="space-y-3.5">
+            {addSuccess && (
+              <div className="mb-5 p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center justify-between">
+                <span>✓ Successfully saved to your watchlist!</span>
+                <button onClick={() => setActivePage('library')} className="underline text-emerald-200">
+                  View in Library →
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={handleAddSubmit} className="space-y-4">
               <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Title</label>
+                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">Title Name</label>
                 <input
                   required
-                  placeholder="e.g. Interstellar, Breaking Bad, Jujutsu Kaisen"
+                  placeholder="e.g. Interstellar, Severance, Jujutsu Kaisen"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-amber-400"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Type</label>
+                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">Category</label>
                   <select
                     value={type}
                     onChange={(e) => setType(e.target.value)}
-                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-slate-200"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2.5 text-sm text-slate-200"
                   >
                     <option>Movie</option>
                     <option>Show</option>
@@ -707,23 +720,23 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Genre</label>
+                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">Genre</label>
                   <input
-                    placeholder="e.g. Sci-Fi, Thriller"
+                    placeholder="e.g. Sci-Fi, Psychological Thriller"
                     value={genre}
                     onChange={(e) => setGenre(e.target.value)}
-                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-white"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2.5 text-sm text-white"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Status</label>
+                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">Initial Status</label>
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
-                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-slate-200"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2.5 text-sm text-slate-200"
                   >
                     <option>Planning to Watch</option>
                     <option>Watched</option>
@@ -731,120 +744,241 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
+                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">Rating (1–10)</label>
                   <input
                     type="number"
                     min="1"
                     max="10"
-                    placeholder="Optional"
+                    placeholder="Optional score"
                     value={rating}
                     onChange={(e) => setRating(e.target.value)}
-                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-white"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2.5 text-sm text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Personal Review / Notes</label>
+                <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">Personal Notes or Review</label>
                 <textarea
                   rows="3"
-                  placeholder="What makes this special or why do you want to watch it?"
+                  placeholder="What caught your interest or what did you think of the story?"
                   value={review}
                   onChange={(e) => setReview(e.target.value)}
-                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-amber-400"
                 />
               </div>
+
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-amber-400/20 transition cursor-pointer"
+                >
+                  {submitting ? 'Saving to Database...' : '+ Add to Collection'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePage('library')}
+                  className="px-5 bg-white/[0.08] hover:bg-white/[0.12] text-slate-300 py-3.5 rounded-xl text-sm font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* ==========================================
+            PAGE 3: DEDICATED DROPPED LIST
+        ========================================== */}
+        {activePage === 'dropped' && (
+          <div className="space-y-6">
+            <div className="bg-gradient-to-r from-rose-950/30 to-black/40 border border-rose-500/20 p-5 rounded-2xl">
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <span>🚫</span> Dropped Archive
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Titles you decided not to finish. You can keep personal notes on why, or restore them back to your active watchlist with a single click.
+              </p>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            {droppedItems.length === 0 ? (
+              <div className="text-center py-16 border border-dashed border-white/[0.08] rounded-3xl bg-white/[0.01]">
+                <p className="text-slate-400 text-sm">No dropped titles in your archive.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {droppedItems.map((item) => (
+                  <article
+                    key={item.watchlist_id}
+                    className="bg-[#0c080d] border border-rose-500/20 rounded-2xl p-5 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                          {item.type}
+                        </span>
+                        <span className="text-xs text-slate-500">{item.genre}</span>
+                      </div>
+                      <h3 className="text-base font-bold text-white mt-1">{item.title}</h3>
+                      {item.review && (
+                        <p className="text-xs text-slate-400 mt-2 italic bg-black/40 p-2.5 rounded-xl border border-white/[0.04]">
+                          “{item.review}”
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-4 mt-4 border-t border-white/[0.06]">
+                      <button
+                        onClick={() => handleRestore(item)}
+                        className="flex-1 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-bold py-2 rounded-xl transition cursor-pointer"
+                      >
+                        ↺ Restore to Watchlist
+                      </button>
+                      <button
+                        onClick={() => handleDelete(item.watchlist_id)}
+                        className="text-xs text-slate-500 hover:text-rose-400 py-2 px-3 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==========================================
+            PAGE 4: CINEAI STUDIO (3 AI TOOLS)
+        ========================================== */}
+        {activePage === 'ai' && (
+          <div className="space-y-6">
+            {/* Tool Selector Tabs */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
-                type="submit"
-                disabled={submitting}
-                className="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-3 rounded-xl text-sm shadow-lg shadow-amber-400/20 transition cursor-pointer"
+                onClick={() => { setAiTool('mood'); setAiResult(''); }}
+                className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+                  aiTool === 'mood'
+                    ? 'bg-sky-500/15 border-sky-400 text-white shadow-lg shadow-sky-500/10'
+                    : 'bg-blue-950/20 border-blue-500/20 text-slate-400 hover:text-white'
+                }`}
               >
-                {submitting ? 'Saving to Supabase...' : 'Save Title'}
+                <span className="text-lg">🎯</span>
+                <h4 className="text-sm font-bold mt-1 text-white">1. CineMood Matcher</h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">Find a title tailored to your exact mood.</p>
               </button>
+
               <button
-                type="button"
-                onClick={() => setShowAdd(false)}
-                className="px-5 bg-white/[0.08] hover:bg-white/[0.12] text-slate-300 py-3 rounded-xl text-sm font-semibold cursor-pointer"
+                onClick={() => { setAiTool('marathon'); setAiResult(''); }}
+                className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+                  aiTool === 'marathon'
+                    ? 'bg-amber-500/15 border-amber-400 text-white shadow-lg shadow-amber-500/10'
+                    : 'bg-blue-950/20 border-blue-500/20 text-slate-400 hover:text-white'
+                }`}
               >
-                Cancel
+                <span className="text-lg">🍿</span>
+                <h4 className="text-sm font-bold mt-1 text-white">2. Double-Feature Marathon</h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">Pairs 2 queue titles into a themed night.</p>
+              </button>
+
+              <button
+                onClick={() => { setAiTool('roast'); setAiResult(''); }}
+                className={`p-4 rounded-2xl border text-left transition cursor-pointer ${
+                  aiTool === 'roast'
+                    ? 'bg-fuchsia-500/15 border-fuchsia-400 text-white shadow-lg shadow-fuchsia-500/10'
+                    : 'bg-blue-950/20 border-blue-500/20 text-slate-400 hover:text-white'
+                }`}
+              >
+                <span className="text-lg">🌶️</span>
+                <h4 className="text-sm font-bold mt-1 text-white">3. Backlog Roast & Verdict</h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">Witty critic review of your unwatched queue.</p>
               </button>
             </div>
-          </form>
-        </div>
-      )}
 
-      {/* Edit Modal */}
+            {/* AI Control Box */}
+            <div className="bg-gradient-to-br from-blue-950/50 via-[#071126] to-[#02050e] border border-blue-500/30 rounded-3xl p-6 shadow-2xl">
+              <div className="mb-4">
+                <h3 className="text-base font-bold text-white">
+                  {aiTool === 'mood' && '✨ CineMood Matcher'}
+                  {aiTool === 'marathon' && '🍿 Double-Feature Marathon Generator'}
+                  {aiTool === 'roast' && '🌶️ AI Taste Roast & Critic Verdict'}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 font-medium">
+                  {aiTool === 'mood' && 'Describe what you feel like watching, and AI will evaluate your queue.'}
+                  {aiTool === 'marathon' && 'Enter a theme (e.g., "mind games", "adrenaline rush") to get 2 matching titles.'}
+                  {aiTool === 'roast' && 'AI examines your entire queue to humorously call out what you have delayed watching.'}
+                </p>
+              </div>
+
+              {/* Preset Chips for Mood & Marathon */}
+              {aiTool === 'mood' && (
+                <div className="flex flex-wrap gap-1.5 mb-4">
+                  {MOOD_PRESETS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => { setAiPrompt(p); handleRunAi(p); }}
+                      className="text-[11px] font-semibold bg-white/[0.05] hover:bg-sky-500/20 border border-white/[0.08] hover:border-sky-400/40 text-slate-300 hover:text-white px-2.5 py-1 rounded-full transition cursor-pointer"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {aiTool !== 'roast' ? (
+                <form
+                  onSubmit={(e) => { e.preventDefault(); handleRunAi(); }}
+                  className="flex flex-col sm:flex-row gap-2.5"
+                >
+                  <input
+                    type="text"
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder={
+                      aiTool === 'mood'
+                        ? "Describe your vibe... (e.g., 'twisty mystery under 2 hours')"
+                        : "Enter a theme... (e.g., 'dystopian sci-fi marathon')"
+                    }
+                    className="flex-1 bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={aiLoading}
+                    className="bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-sm px-6 py-3 rounded-xl shadow-lg shadow-sky-500/30 transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {aiLoading ? 'Analyzing...' : 'Generate Match'}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  disabled={aiLoading}
+                  onClick={() => handleRunAi('Roast my queue')}
+                  className="w-full bg-gradient-to-r from-fuchsia-500 to-rose-500 hover:from-fuchsia-400 hover:to-rose-400 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-rose-500/25 transition cursor-pointer"
+                >
+                  {aiLoading ? 'Analyzing Queue & Writing Roast...' : '🔥 Roast My Watchlist & Pick Tonight\'s Title'}
+                </button>
+              )}
+
+              {/* AI Result Card */}
+              {aiResult && (
+                <div className="mt-5 p-5 rounded-2xl bg-blue-900/30 border border-sky-400/30 backdrop-blur-md text-sm text-sky-100 flex items-start gap-3.5">
+                  <span className="text-2xl">
+                    {aiTool === 'mood' ? '🎯' : aiTool === 'marathon' ? '🍿' : '🎭'}
+                  </span>
+                  <div className="flex-1 leading-relaxed font-medium whitespace-pre-line">
+                    {aiResult}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Edit Modal (Accessible across pages) */}
       {editing && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
-            onSubmit={handleUpdate}
-            className="bg-[#070e1f] border border-blue-500/30 rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl"
-          >
-            <div className="border-b border-white/[0.08] pb-3">
-              <h3 className="text-base font-bold text-white">Update Entry</h3>
-              <p className="text-xs text-amber-400 font-semibold mt-0.5">{editing.title}</p>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Watch Status</label>
-                <select
-                  value={editing.status}
-                  onChange={(e) => setEditing({ ...editing, status: e.target.value })}
-                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-slate-200"
-                >
-                  <option>Planning to Watch</option>
-                  <option>Watched</option>
-                  <option>Dropped</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="10"
-                  placeholder="Rate 1 to 10"
-                  value={editing.rating || ''}
-                  onChange={(e) => setEditing({ ...editing, rating: e.target.value })}
-                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Review</label>
-                <textarea
-                  rows="3"
-                  placeholder="Add your thoughts or review..."
-                  value={editing.review || ''}
-                  onChange={(e) => setEditing({ ...editing, review: e.target.value })}
-                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-3 pt-2">
-              <button
-                type="submit"
-                className="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
-              >
-                Update
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="px-4 bg-white/[0.08] hover:bg-white/[0.12] text-slate-300 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-}
