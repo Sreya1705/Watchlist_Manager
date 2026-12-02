@@ -4,8 +4,8 @@ const API_URL = 'https://watchlist-manager-st6l.onrender.com';
 
 const TYPE_BADGES = {
   Movie: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  Show: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
-  Anime: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30',
+  Show: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  Anime: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
 };
 
 const STATUS_CONFIG = {
@@ -18,8 +18,8 @@ const STATUS_CONFIG = {
     dot: 'bg-amber-400',
   },
   Dropped: {
-    bg: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-    dot: 'bg-rose-400',
+    bg: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+    dot: 'bg-slate-400',
   },
 };
 
@@ -32,6 +32,18 @@ const MOOD_PRESETS = [
 ];
 
 export default function App() {
+  // Authentication State
+  const [currentUser, setCurrentUser] = useState(() => {
+    const saved = localStorage.getItem('watchlist_user');
+    return saved ? JSON.parse(saved) : null;
+  });
+  const [authMode, setAuthMode] = useState('login');
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+
+  // App Data State
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -68,15 +80,49 @@ export default function App() {
       const data = await res.json();
       setItems(data);
     } catch {
-      setError('Backend service is spinning up (~30s). Click retry shortly.');
+      setError('Backend service is waking up (~30s). Click retry shortly.');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchWatchlist();
-  }, []);
+    if (currentUser) {
+      fetchWatchlist();
+    }
+  }, [currentUser]);
+
+  const handleAuthSubmit = (e) => {
+    e.preventDefault();
+    setAuthError('');
+
+    if (!authEmail.trim() || !authPassword.trim()) {
+      setAuthError('Please fill in all required fields.');
+      return;
+    }
+
+    if (authMode === 'signup' && !authName.trim()) {
+      setAuthError('Please enter your full name.');
+      return;
+    }
+
+    const userData = {
+      name: authMode === 'signup' ? authName.trim() : authEmail.split('@')[0],
+      email: authEmail.trim(),
+      avatar: (authMode === 'signup' ? authName.trim() : authEmail)[0].toUpperCase(),
+    };
+
+    localStorage.setItem('watchlist_user', JSON.stringify(userData));
+    setCurrentUser(userData);
+    setAuthName('');
+    setAuthEmail('');
+    setAuthPassword('');
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('watchlist_user');
+    setCurrentUser(null);
+  };
 
   const handleAdd = async (e) => {
     e.preventDefault();
@@ -141,12 +187,111 @@ export default function App() {
       const data = await res.json();
       setAiPick(data.recommendation);
     } catch {
-      setAiPick('AI service is temporarily busy. Please retry.');
+      setAiPick('Recommendation engine is temporarily busy. Please retry.');
     } finally {
       setAiLoading(false);
     }
   };
 
+  // Auth Screen
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen bg-gradient-to-b from-[#060b18] via-[#040711] to-[#020307] text-slate-100 flex items-center justify-center p-4 relative overflow-hidden font-sans">
+        <div className="absolute -top-32 left-1/4 w-[500px] h-[350px] bg-blue-600/20 rounded-full blur-[140px] pointer-events-none" />
+        <div className="absolute -bottom-32 right-1/4 w-[500px] h-[350px] bg-cyan-500/15 rounded-full blur-[140px] pointer-events-none" />
+
+        <div className="w-full max-w-md bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-blue-500/20 rounded-3xl p-8 backdrop-blur-2xl shadow-2xl relative z-10">
+          <div className="text-center mb-6">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-400 via-sky-400 to-blue-500 p-[1px] mx-auto mb-4 shadow-xl shadow-blue-500/20">
+              <div className="w-full h-full bg-[#060b18] rounded-[15px] flex items-center justify-center">
+                <svg className="w-7 h-7 text-amber-400" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M4 6.75A2.75 2.75 0 016.75 4h10.5A2.75 2.75 0 0120 6.75v10.5A2.75 2.75 0 0117.25 20H6.75A2.75 2.75 0 014 17.25V6.75zM10.5 8.5v7l5.5-3.5-5.5-3.5z" />
+                </svg>
+              </div>
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">Watchlist Studio</h1>
+            <p className="text-xs text-slate-400 mt-2 font-medium">3-Tier Movie, Show & Anime Management Platform</p>
+          </div>
+
+          <div className="flex bg-[#03060f]/60 p-1 rounded-xl border border-white/[0.08] mb-6">
+            <button
+              type="button"
+              onClick={() => { setAuthMode('login'); setAuthError(''); }}
+              className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                authMode === 'login' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAuthMode('signup'); setAuthError(''); }}
+              className={`flex-1 py-2 text-xs font-bold rounded-lg transition cursor-pointer ${
+                authMode === 'signup' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
+          {authError && (
+            <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-medium">
+              {authError}
+            </div>
+          )}
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            {authMode === 'signup' && (
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., Alex Johnson"
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  className="w-full bg-[#03060f]/80 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Email Address</label>
+              <input
+                type="email"
+                required
+                placeholder="name@example.com"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                className="w-full bg-[#03060f]/80 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Password</label>
+              <input
+                type="password"
+                required
+                placeholder="••••••••"
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                className="w-full bg-[#03060f]/80 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400 transition"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold py-3 rounded-xl text-sm shadow-lg shadow-amber-500/25 transition cursor-pointer mt-2"
+            >
+              {authMode === 'login' ? 'Sign In to Dashboard' : 'Register & Enter Studio'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // Dashboard calculations
   const filtered = items.filter((item) => {
     const matchSearch =
       item.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -166,91 +311,106 @@ export default function App() {
   const progressPercent = items.length ? Math.round((watchedCount / items.length) * 100) : 0;
 
   return (
-    <div className="min-h-screen bg-[#070709] text-zinc-100 selection:bg-amber-500 selection:text-zinc-950 font-sans relative overflow-x-hidden">
-      {/* Background ambient lighting */}
+    <div className="min-h-screen bg-gradient-to-b from-[#050914] via-[#03060f] to-[#010206] text-slate-100 selection:bg-amber-400 selection:text-slate-950 font-sans relative overflow-x-hidden">
+      {/* Dual ambient lighting */}
       <div className="fixed inset-0 pointer-events-none">
-        <div className="absolute -top-40 left-1/4 w-[600px] h-[400px] bg-indigo-600/15 rounded-full blur-[140px]" />
-        <div className="absolute top-80 right-10 w-[500px] h-[350px] bg-amber-500/10 rounded-full blur-[150px]" />
-        <div className="absolute bottom-20 left-10 w-[500px] h-[300px] bg-fuchsia-600/10 rounded-full blur-[150px]" />
+        <div className="absolute -top-40 left-1/4 w-[650px] h-[450px] bg-blue-600/15 rounded-full blur-[150px]" />
+        <div className="absolute top-96 right-10 w-[550px] h-[400px] bg-indigo-700/15 rounded-full blur-[160px]" />
+        <div className="absolute bottom-20 left-10 w-[550px] h-[350px] bg-sky-600/10 rounded-full blur-[160px]" />
       </div>
 
       {/* Header Bar */}
-      <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#070709]/80 border-b border-white/[0.08]">
-        <div className="max-w-6xl mx-auto px-5 h-18 flex items-center justify-between">
-          <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 via-orange-500 to-amber-300 p-[1px] shadow-lg shadow-amber-500/20">
-              <div className="w-full h-full bg-zinc-950 rounded-[11px] flex items-center justify-center">
-                <svg className="w-5 h-5 text-amber-400" viewBox="0 0 24 24" fill="currentColor">
+      <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#050914]/85 border-b border-blue-500/15 shadow-lg shadow-black/20">
+        <div className="max-w-6xl mx-auto px-5 h-20 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 via-sky-400 to-blue-500 p-[1px] shadow-lg shadow-blue-500/25">
+              <div className="w-full h-full bg-[#050914] rounded-[15px] flex items-center justify-center">
+                <svg className="w-6 h-6 text-amber-400" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M4 6.75A2.75 2.75 0 016.75 4h10.5A2.75 2.75 0 0120 6.75v10.5A2.75 2.75 0 0117.25 20H6.75A2.75 2.75 0 014 17.25V6.75zM10.5 8.5v7l5.5-3.5-5.5-3.5z" />
                 </svg>
               </div>
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight text-white">Watchlist Studio</h1>
-                <span className="text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  Live DB
-                </span>
-              </div>
-              <p className="text-xs text-zinc-400 font-medium">3-Tier Movie, Show & Anime Tracker</p>
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white drop-shadow-xs">
+                Watchlist Studio
+              </h1>
+              <p className="text-xs text-slate-400 font-medium">3-Tier Movie, Show & Anime Tracker</p>
             </div>
           </div>
 
-          <button
-            onClick={() => setShowAdd(true)}
-            className="flex items-center gap-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-zinc-950 font-bold text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/25 hover:shadow-amber-500/40 transition-all duration-200 cursor-pointer"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
-            Add Title
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setShowAdd(true)}
+              className="flex items-center gap-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-bold text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/25 transition cursor-pointer"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              Add Title
+            </button>
+
+            <div className="flex items-center gap-2 bg-white/[0.05] border border-blue-500/20 px-3 py-1.5 rounded-xl">
+              <div className="w-6 h-6 rounded-lg bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center">
+                {currentUser.avatar}
+              </div>
+              <span className="text-xs font-semibold text-slate-200 hidden sm:inline">
+                {currentUser.name}
+              </span>
+              <button
+                onClick={handleLogout}
+                title="Sign Out"
+                className="text-[11px] text-slate-400 hover:text-rose-400 transition ml-1 cursor-pointer font-medium"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
       <main className="max-w-6xl mx-auto px-5 py-8 space-y-7 relative z-10">
-        {/* Analytics & Progress Row */}
+        {/* Analytics Row */}
         <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.08] p-4 rounded-2xl backdrop-blur-md">
-            <span className="text-xs font-medium text-zinc-400 uppercase tracking-wider">Total Collection</span>
+          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
+            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Collection</span>
             <div className="flex items-baseline justify-between mt-2">
               <span className="text-3xl font-extrabold text-white tracking-tight">{items.length}</span>
-              <span className="text-xs text-zinc-500">Titles</span>
+              <span className="text-xs text-slate-400 font-medium">Titles</span>
             </div>
-            <div className="mt-3 w-full bg-zinc-800/80 rounded-full h-1.5 overflow-hidden">
+            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
               <div className="bg-amber-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${Math.min(items.length * 10, 100)}%` }} />
             </div>
           </div>
 
-          <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.08] p-4 rounded-2xl backdrop-blur-md">
-            <span className="text-xs font-medium text-emerald-400 uppercase tracking-wider">Completed</span>
+          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
+            <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Completed</span>
             <div className="flex items-baseline justify-between mt-2">
               <span className="text-3xl font-extrabold text-emerald-300 tracking-tight">{watchedCount}</span>
-              <span className="text-xs text-zinc-400 font-semibold">{progressPercent}% rate</span>
+              <span className="text-xs text-slate-400 font-medium">{progressPercent}% rate</span>
             </div>
-            <div className="mt-3 w-full bg-zinc-800/80 rounded-full h-1.5 overflow-hidden">
+            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
               <div className="bg-emerald-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${progressPercent}%` }} />
             </div>
           </div>
 
-          <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.08] p-4 rounded-2xl backdrop-blur-md">
-            <span className="text-xs font-medium text-cyan-400 uppercase tracking-wider">Up Next</span>
+          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
+            <span className="text-xs font-semibold text-sky-400 uppercase tracking-wider">Up Next</span>
             <div className="flex items-baseline justify-between mt-2">
-              <span className="text-3xl font-extrabold text-cyan-300 tracking-tight">{planningCount}</span>
-              <span className="text-xs text-zinc-500">{droppedCount} dropped</span>
+              <span className="text-3xl font-extrabold text-sky-300 tracking-tight">{planningCount}</span>
+              <span className="text-xs text-slate-400 font-medium">{droppedCount} dropped</span>
             </div>
-            <div className="mt-3 w-full bg-zinc-800/80 rounded-full h-1.5 overflow-hidden">
-              <div className="bg-cyan-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${items.length ? (planningCount / items.length) * 100 : 0}%` }} />
+            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
+              <div className="bg-sky-400 h-1.5 rounded-full transition-all duration-500" style={{ width: `${items.length ? (planningCount / items.length) * 100 : 0}%` }} />
             </div>
           </div>
 
-          <div className="bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.08] p-4 rounded-2xl backdrop-blur-md">
-            <span className="text-xs font-medium text-amber-400 uppercase tracking-wider">Average Score</span>
+          <div className="bg-gradient-to-b from-blue-950/30 to-black/40 border border-blue-500/20 p-4 rounded-2xl backdrop-blur-md shadow-lg shadow-black/20">
+            <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Average Score</span>
             <div className="flex items-baseline justify-between mt-2">
               <span className="text-3xl font-extrabold text-amber-300 tracking-tight">{avgRating}</span>
-              <span className="text-xs text-zinc-500">out of 10</span>
+              <span className="text-xs text-slate-400 font-medium">out of 10</span>
             </div>
-            <div className="mt-3 w-full bg-zinc-800/80 rounded-full h-1.5 overflow-hidden">
+            <div className="mt-3 w-full bg-slate-800/80 rounded-full h-1.5 overflow-hidden">
               <div
                 className="bg-amber-400 h-1.5 rounded-full transition-all duration-500"
                 style={{ width: `${avgRating !== '—' ? (Number(avgRating) / 10) * 100 : 0}%` }}
@@ -259,20 +419,19 @@ export default function App() {
           </div>
         </section>
 
-        {/* AI CineMood Recommender */}
-        <section className="relative overflow-hidden rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/50 via-zinc-950 to-[#0d0d12] p-6 shadow-2xl shadow-indigo-950/40">
+        {/* CineAI Recommender */}
+        <section className="relative overflow-hidden rounded-2xl border border-sky-500/30 bg-gradient-to-br from-blue-950/60 via-[#071126] to-[#02050e] p-6 shadow-2xl shadow-blue-950/50">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300">
                 ✨
               </div>
               <div>
-                <h2 className="text-base font-bold text-white">Gemini CineAI Recommendation Engine</h2>
-                <p className="text-xs text-zinc-400">Describe what you feel like watching, and AI will pick the best title from your backlog.</p>
+                <h2 className="text-lg font-bold text-white">CineAI Recommendation Engine</h2>
+                <p className="text-xs text-slate-400 font-medium">Describe your mood, and AI will evaluate your queue to recommend the ideal match.</p>
               </div>
             </div>
 
-            {/* Quick Mood Chips */}
             <div className="flex flex-wrap gap-1.5">
               {MOOD_PRESETS.map((p) => (
                 <button
@@ -282,7 +441,7 @@ export default function App() {
                     setMood(p.query);
                     triggerAi(p.query);
                   }}
-                  className="text-[11px] font-medium bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.08] hover:border-indigo-400/50 text-zinc-300 hover:text-white px-2.5 py-1 rounded-full transition cursor-pointer"
+                  className="text-[11px] font-semibold bg-white/[0.05] hover:bg-sky-500/20 border border-white/[0.08] hover:border-sky-400/40 text-slate-300 hover:text-white px-2.5 py-1 rounded-full transition cursor-pointer"
                 >
                   {p.label}
                 </button>
@@ -303,13 +462,13 @@ export default function App() {
                 value={mood}
                 onChange={(e) => setMood(e.target.value)}
                 placeholder="Type your vibe... (e.g., 'fast-paced mystery under 2 hours' or 'inspiring sci-fi')"
-                className="w-full bg-black/40 border border-white/[0.12] rounded-xl pl-4 pr-10 py-3 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-400 transition"
+                className="w-full bg-[#02050e]/70 border border-blue-500/30 rounded-xl pl-4 pr-10 py-3 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-400 transition"
               />
               {mood && (
                 <button
                   type="button"
                   onClick={() => setMood('')}
-                  className="absolute right-3 top-3 text-zinc-500 hover:text-zinc-300 text-xs"
+                  className="absolute right-3 top-3 text-slate-500 hover:text-slate-300 text-xs"
                 >
                   ✕
                 </button>
@@ -318,11 +477,11 @@ export default function App() {
             <button
               type="submit"
               disabled={aiLoading}
-              className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold text-sm px-6 py-3 rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
+              className="bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-bold text-sm px-6 py-3 rounded-xl shadow-lg shadow-sky-500/30 transition flex items-center justify-center gap-2 cursor-pointer"
             >
               {aiLoading ? (
                 <>
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <div className="w-4 h-4 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin" />
                   Analyzing Queue...
                 </>
               ) : (
@@ -332,25 +491,24 @@ export default function App() {
           </form>
 
           {aiPick && (
-            <div className="mt-4 p-4 rounded-xl bg-indigo-900/30 border border-indigo-500/40 backdrop-blur-md text-sm text-indigo-100 flex items-start gap-3">
+            <div className="mt-4 p-4 rounded-xl bg-blue-900/30 border border-sky-400/30 backdrop-blur-md text-sm text-sky-100 flex items-start gap-3">
               <span className="text-xl">🎯</span>
-              <div className="flex-1 leading-relaxed">{aiPick}</div>
+              <div className="flex-1 leading-relaxed font-medium">{aiPick}</div>
             </div>
           )}
         </section>
 
         {/* Filter & Search Bar */}
-        <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/[0.03] border border-white/[0.07] p-3 rounded-2xl backdrop-blur-sm">
-          {/* Status Tabs */}
-          <div className="flex flex-wrap gap-1 bg-black/40 p-1 rounded-xl border border-white/[0.06]">
+        <section className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-blue-950/20 border border-blue-500/20 p-3 rounded-2xl backdrop-blur-sm">
+          <div className="flex flex-wrap gap-1 bg-[#02050e]/60 p-1 rounded-xl border border-white/[0.08]">
             {['All', 'Planning to Watch', 'Watched', 'Dropped'].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setFilterStatus(tab)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                   filterStatus === tab
-                    ? 'bg-amber-400 text-zinc-950 shadow-md'
-                    : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                    ? 'bg-amber-400 text-slate-950 shadow-md'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
                 }`}
               >
                 {tab}
@@ -365,16 +523,15 @@ export default function App() {
             ))}
           </div>
 
-          {/* Search + Category Dropdown */}
           <div className="flex gap-2.5">
             <div className="relative flex-1 md:w-64">
               <input
                 placeholder="Search title, genre..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-black/40 border border-white/[0.1] rounded-xl pl-9 pr-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-400"
+                className="w-full bg-[#02050e]/60 border border-blue-500/25 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
               />
-              <svg className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-4 h-4 text-slate-500 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-4.35-4.35M17 11A6 11 0 115 11a6 11 0 0112 0z" />
               </svg>
             </div>
@@ -382,7 +539,7 @@ export default function App() {
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
-              className="bg-black/40 border border-white/[0.1] text-zinc-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-amber-400"
+              className="bg-[#02050e]/60 border border-blue-500/25 text-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-amber-400"
             >
               <option value="All">All Formats</option>
               <option value="Movie">Movie</option>
@@ -392,11 +549,11 @@ export default function App() {
           </div>
         </section>
 
-        {/* Content Section */}
+        {/* Content Cards */}
         {error && (
           <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between">
             <span className="text-sm text-amber-200 font-medium">{error}</span>
-            <button onClick={fetchWatchlist} className="bg-amber-400 text-zinc-950 text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer">
+            <button onClick={fetchWatchlist} className="bg-amber-400 text-slate-950 text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer">
               Retry Connection
             </button>
           </div>
@@ -405,7 +562,7 @@ export default function App() {
         {loading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {[1, 2, 3, 4, 5, 6].map((i) => (
-              <div key={i} className="h-52 rounded-2xl bg-white/[0.02] border border-white/[0.05] animate-pulse p-5 space-y-4">
+              <div key={i} className="h-52 rounded-2xl bg-blue-950/20 border border-blue-500/10 animate-pulse p-5 space-y-4">
                 <div className="h-4 bg-white/[0.08] rounded-md w-3/4" />
                 <div className="h-3 bg-white/[0.05] rounded-md w-1/2" />
                 <div className="h-16 bg-white/[0.03] rounded-md w-full" />
@@ -413,17 +570,17 @@ export default function App() {
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="text-center py-20 border border-dashed border-white/[0.1] rounded-3xl bg-white/[0.01]">
+          <div className="text-center py-20 border border-dashed border-blue-500/20 rounded-3xl bg-blue-950/10">
             <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 text-xl mb-3">
               🎬
             </div>
-            <h3 className="text-base font-semibold text-white">No titles in this view</h3>
-            <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">
+            <h3 className="text-base font-bold text-white">No titles in this view</h3>
+            <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto font-medium">
               Start building your personal watchlist library by adding movies, shows, or animes.
             </p>
             <button
               onClick={() => setShowAdd(true)}
-              className="mt-4 bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer"
+              className="mt-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer"
             >
               + Add Title Now
             </button>
@@ -437,10 +594,9 @@ export default function App() {
               return (
                 <article
                   key={item.watchlist_id}
-                  className="group relative bg-gradient-to-b from-white/[0.05] to-white/[0.01] hover:from-white/[0.08] hover:to-white/[0.03] border border-white/[0.08] hover:border-amber-500/40 rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-amber-500/5 backdrop-blur-md"
+                  className="group relative bg-gradient-to-b from-[#091226]/60 to-[#02050e]/80 hover:from-[#0d1a38]/80 hover:to-[#050b1a] border border-blue-500/20 hover:border-amber-400/50 rounded-2xl p-5 flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-500/10 backdrop-blur-md"
                 >
                   <div>
-                    {/* Top row: Format & Rating */}
                     <div className="flex items-center justify-between mb-3">
                       <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-lg border uppercase tracking-wider ${typeBadge}`}>
                         {item.type}
@@ -451,29 +607,26 @@ export default function App() {
                           <span>{item.rating}/10</span>
                         </div>
                       ) : (
-                        <span className="text-[11px] text-zinc-500 font-medium italic">Unrated</span>
+                        <span className="text-[11px] text-slate-500 font-medium italic">Unrated</span>
                       )}
                     </div>
 
-                    {/* Title */}
                     <h3 className="text-lg font-bold text-white group-hover:text-amber-300 transition-colors leading-snug">
                       {item.title}
                     </h3>
 
-                    {/* Genre & Status */}
                     <div className="flex items-center gap-2 mt-2">
-                      <span className="text-xs text-zinc-400 bg-white/[0.04] border border-white/[0.06] px-2.5 py-0.5 rounded-md font-medium">
+                      <span className="text-xs text-slate-300 bg-white/[0.05] border border-white/[0.08] px-2.5 py-0.5 rounded-md font-medium">
                         {item.genre}
                       </span>
-                      <div className={`flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${statusCfg.bg}`}>
+                      <div className={`flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${statusCfg.bg}`}>
                         <div className={`w-1.5 h-1.5 rounded-full ${statusCfg.dot}`} />
                         {item.status}
                       </div>
                     </div>
 
-                    {/* Review Snippet */}
                     {item.review ? (
-                      <p className="mt-3.5 text-xs text-zinc-300 bg-black/30 border border-white/[0.04] rounded-xl p-3 leading-relaxed italic line-clamp-3">
+                      <p className="mt-3.5 text-xs text-slate-300 bg-[#02050e]/60 border border-blue-500/15 rounded-xl p-3 leading-relaxed italic line-clamp-3">
                         “{item.review}”
                       </p>
                     ) : (
@@ -481,21 +634,20 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Actions Footer */}
-                  <div className="flex items-center justify-between pt-4 mt-4 border-t border-white/[0.06] text-xs">
-                    <span className="text-[10px] text-zinc-500 font-mono">
+                  <div className="flex items-center justify-between pt-4 mt-4 border-t border-white/[0.08] text-xs">
+                    <span className="text-[10px] text-slate-500 font-mono">
                       #{item.watchlist_id}
                     </span>
                     <div className="flex items-center gap-3">
                       <button
                         onClick={() => setEditing(item)}
-                        className="text-zinc-400 hover:text-white font-medium transition cursor-pointer"
+                        className="text-slate-400 hover:text-white font-medium transition cursor-pointer"
                       >
                         Edit
                       </button>
                       <button
                         onClick={() => handleDelete(item.watchlist_id)}
-                        className="text-zinc-500 hover:text-rose-400 font-medium transition cursor-pointer"
+                        className="text-slate-500 hover:text-rose-400 font-medium transition cursor-pointer"
                       >
                         Delete
                       </button>
@@ -513,17 +665,17 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
             onSubmit={handleAdd}
-            className="bg-[#0f0f14] border border-white/[0.12] rounded-3xl p-6 w-full max-w-lg space-y-4 shadow-2xl relative"
+            className="bg-[#070e1f] border border-blue-500/30 rounded-3xl p-6 w-full max-w-lg space-y-4 shadow-2xl relative"
           >
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <div>
-                <h3 className="text-base font-bold text-white">Add to Watchlist</h3>
-                <p className="text-xs text-zinc-400">Save a new movie, show, or anime to your personal library.</p>
+                <h3 className="text-lg font-bold text-white">Add to Watchlist</h3>
+                <p className="text-xs text-slate-400 font-medium">Save a new title to your collection.</p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAdd(false)}
-                className="w-8 h-8 rounded-full bg-white/[0.06] text-zinc-400 hover:text-white flex items-center justify-center text-sm cursor-pointer"
+                className="w-8 h-8 rounded-full bg-white/[0.06] text-slate-400 hover:text-white flex items-center justify-center text-sm cursor-pointer"
               >
                 ✕
               </button>
@@ -531,23 +683,23 @@ export default function App() {
 
             <div className="space-y-3.5">
               <div>
-                <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Title</label>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Title</label>
                 <input
                   required
                   placeholder="e.g. Interstellar, Breaking Bad, Jujutsu Kaisen"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Type</label>
+                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Type</label>
                   <select
                     value={type}
                     onChange={(e) => setType(e.target.value)}
-                    className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3 py-2 text-sm text-zinc-200"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-slate-200"
                   >
                     <option>Movie</option>
                     <option>Show</option>
@@ -555,23 +707,23 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Genre</label>
+                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Genre</label>
                   <input
                     placeholder="e.g. Sci-Fi, Thriller"
                     value={genre}
                     onChange={(e) => setGenre(e.target.value)}
-                    className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3 py-2 text-sm text-white"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-white"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Status</label>
+                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Status</label>
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
-                    className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3 py-2 text-sm text-zinc-200"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-slate-200"
                   >
                     <option>Planning to Watch</option>
                     <option>Watched</option>
@@ -579,7 +731,7 @@ export default function App() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
+                  <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
                   <input
                     type="number"
                     min="1"
@@ -587,19 +739,19 @@ export default function App() {
                     placeholder="Optional"
                     value={rating}
                     onChange={(e) => setRating(e.target.value)}
-                    className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3 py-2 text-sm text-white"
+                    className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3 py-2 text-sm text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Personal Review / Notes</label>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Personal Review / Notes</label>
                 <textarea
                   rows="3"
                   placeholder="What makes this special or why do you want to watch it?"
                   value={review}
                   onChange={(e) => setReview(e.target.value)}
-                  className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400"
                 />
               </div>
             </div>
@@ -608,14 +760,14 @@ export default function App() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex-1 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold py-3 rounded-xl text-sm shadow-lg shadow-amber-400/20 transition cursor-pointer"
+                className="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-3 rounded-xl text-sm shadow-lg shadow-amber-400/20 transition cursor-pointer"
               >
                 {submitting ? 'Saving to Supabase...' : 'Save Title'}
               </button>
               <button
                 type="button"
                 onClick={() => setShowAdd(false)}
-                className="px-5 bg-white/[0.08] hover:bg-white/[0.12] text-zinc-300 py-3 rounded-xl text-sm font-semibold cursor-pointer"
+                className="px-5 bg-white/[0.08] hover:bg-white/[0.12] text-slate-300 py-3 rounded-xl text-sm font-semibold cursor-pointer"
               >
                 Cancel
               </button>
@@ -629,20 +781,20 @@ export default function App() {
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <form
             onSubmit={handleUpdate}
-            className="bg-[#0f0f14] border border-white/[0.12] rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl"
+            className="bg-[#070e1f] border border-blue-500/30 rounded-3xl p-6 w-full max-w-md space-y-4 shadow-2xl"
           >
             <div className="border-b border-white/[0.08] pb-3">
               <h3 className="text-base font-bold text-white">Update Entry</h3>
-              <p className="text-xs text-amber-400 font-medium mt-0.5">{editing.title}</p>
+              <p className="text-xs text-amber-400 font-semibold mt-0.5">{editing.title}</p>
             </div>
 
             <div className="space-y-3">
               <div>
-                <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Watch Status</label>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Watch Status</label>
                 <select
                   value={editing.status}
                   onChange={(e) => setEditing({ ...editing, status: e.target.value })}
-                  className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-slate-200"
                 >
                   <option>Planning to Watch</option>
                   <option>Watched</option>
@@ -651,7 +803,7 @@ export default function App() {
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Rating (1–10)</label>
                 <input
                   type="number"
                   min="1"
@@ -659,18 +811,18 @@ export default function App() {
                   placeholder="Rate 1 to 10"
                   value={editing.rating || ''}
                   onChange={(e) => setEditing({ ...editing, rating: e.target.value })}
-                  className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
 
               <div>
-                <label className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block mb-1">Review</label>
+                <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Review</label>
                 <textarea
                   rows="3"
                   placeholder="Add your thoughts or review..."
                   value={editing.review || ''}
                   onChange={(e) => setEditing({ ...editing, review: e.target.value })}
-                  className="w-full bg-black/50 border border-white/[0.12] rounded-xl px-3.5 py-2.5 text-sm text-white"
+                  className="w-full bg-[#02050e]/80 border border-blue-500/30 rounded-xl px-3.5 py-2.5 text-sm text-white"
                 />
               </div>
             </div>
@@ -678,14 +830,14 @@ export default function App() {
             <div className="flex gap-3 pt-2">
               <button
                 type="submit"
-                className="flex-1 bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
+                className="flex-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-2.5 rounded-xl text-sm transition cursor-pointer"
               >
                 Update
               </button>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="px-4 bg-white/[0.08] hover:bg-white/[0.12] text-zinc-300 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
+                className="px-4 bg-white/[0.08] hover:bg-white/[0.12] text-slate-300 py-2.5 rounded-xl text-sm font-semibold cursor-pointer"
               >
                 Cancel
               </button>
